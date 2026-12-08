@@ -32,7 +32,7 @@ Only connect to systems you own or are authorized to inventory. File-only mode m
 
 The JSON output separates subject public-key family/curve, issuer signature algorithm OID, certificate SHA-256 fingerprint, CA Basic Constraints, and observed TLS key exchange, cipher and peer signature type. An RSA leaf signed by an ECC CA is still an ECC dependency. An RSA chain with an X25519 handshake also has an ECC dependency. Hybrid X25519+ML-KEM groups still contain an ECC component; this does not imply hybrid compromise.
 
-`ecc: true` indicates an ECC dependency, `false` indicates a recognized non-ECC family, `null` indicates unknown. It never indicates exploitability. Peer certificates are not necessarily a complete trust chain. The path_validation object separately records a path reconstructed from the same presented certificates using cryptography WebPKI server policy and the selected trust store, including hostname/IP identity verification. OpenSSL diagnostic verification is separate and does not abort collection. This is a scoped inventory assessment, not a substitute for application-specific trust enforcement. One handshake cannot enumerate all supported groups or alternate chains. Unsupported algorithms or groups may be unknown. No JKS, PKCS#12, HSM, cloud inventory or SSH support in v0.4.0. Files must be supplied explicitly as PEM or DER. Reports include certificate subjects and endpoint names; handle as internal inventory data.
+`ecc: true` indicates an ECC dependency, `false` indicates a recognized non-ECC family, `null` indicates unknown. It never indicates exploitability. Peer certificates are not necessarily a complete trust chain. The path_validation object separately records a path reconstructed from the same presented certificates using cryptography WebPKI server policy and the selected trust store, including hostname/IP identity verification. OpenSSL diagnostic verification is separate and does not abort collection. This is a scoped inventory assessment, not a substitute for application-specific trust enforcement. One handshake cannot enumerate all supported groups or alternate chains. Unsupported algorithms or groups may be unknown. No JKS, PKCS#12, HSM, cloud inventory or SSH support in v0.5.0. Files must be supplied explicitly as PEM or DER. Reports include certificate subjects and endpoint names; handle as internal inventory data.
 
 Exit codes: 0 = collection succeeded (not a security pass), 2 = invalid arguments or collection errors. Partial results remain in JSON when collection errors occur.
 
@@ -87,6 +87,23 @@ Re-encrypt backend probes use a service DNS identity as an assessment hypothesis
 Service TLS candidates are inferred from explicit port names or appProtocol, not arbitrary port scanning. Service DNS and Pod endpoints, headless services and declared LoadBalancer addresses are supported where reachable. NodePort node enumeration, ExternalName, standalone Pods, service mesh mTLS and Gateway backend inference remain gaps or unsupported. Ingress TLS hosts and programmed Gateway HTTPS/TLS listeners with concrete hostnames are supported; wildcard hosts and backend TLS require additional evidence.
 
 The scanner respects environment proxy configuration unless explicitly configured otherwise. Internal endpoints may be unreachable from a developer laptop; use an existing authorized runner on the appropriate network. No fallback to bypass a proxy. Results report gaps and per-connection observations; exit 2 indicates gaps or incomplete probes, not a vulnerability verdict. OpenShift discovery has fixture-based tests, not real-cluster validation.
+
+## Enterprise offline discovery
+
+```sh
+eccscan --discover-config Jenkinsfile --discover-config settings.xml --discover-config .git/config > candidates.json
+eccscan --profile github-copilot > copilot-candidates.json
+eccscan --discover-config settings.xml --emit-targets > endpoints.txt
+eccscan --targets-file endpoints.txt --ca-file corporate-ca.pem
+```
+
+Review candidate reports and target lists before scanning. Discovery never connects to endpoints, executes configuration, resolves variables, follows redirects or recursively traverses directories. Supply explicitly approved regular UTF-8 files (up to 2 MiB each): Jenkinsfile, Maven, Gradle, npm, pip, Git config and common configuration formats. Extraction is lexical, not a full parser; URLs in examples or comments may be candidates and nonliteral URLs may be missed. The report contains normalized scheme/host/port, source indices and line numbers, not userinfo, URL paths, queries, fragments, raw configuration or source paths. Endpoint hostnames themselves may be sensitive inventory data.
+
+Only supported TLS URI schemes become candidates. Plaintext or unsupported schemes, malformed and dynamic URLs produce gaps. SSH/SCP syntax, variable resolution and application-specific runtime dependency discovery are not implemented. --emit-targets emits candidates only; inspect the JSON report separately for provenance and gaps. Discovery exit 2 indicates gaps or no candidates, even when a usable target list was emitted. No automatically chained scan is allowed.
+
+The github-copilot profile is a dated, offline seed list of concrete hosts from the official [Copilot allowlist](https://docs.github.com/en/copilot/reference/copilot-allowlist-reference), reviewed 2026-12-08. It is not a complete allowlist, traffic capture, connectivity test or statement of actual service use. Wildcards and tenant-specific endpoints are reported as unresolved, never expanded automatically. Add concrete hosts from approved IDE/proxy logs or administrator-provided inventories. TLS observations do not require SSO login but do not establish access to the application.
+
+Java JKS/PKCS12 truststore parsing and authenticated proxies remain unsupported. Use an approved public PEM CA export for --ca-file.
 
 ## Trust path assessment
 
