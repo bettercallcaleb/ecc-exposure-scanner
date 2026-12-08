@@ -32,7 +32,7 @@ Only connect to systems you own or are authorized to inventory. File-only mode m
 
 The JSON output separates subject public-key family/curve, issuer signature algorithm OID, certificate SHA-256 fingerprint, CA Basic Constraints, and observed TLS key exchange, cipher and peer signature type. An RSA leaf signed by an ECC CA is still an ECC dependency. An RSA chain with an X25519 handshake also has an ECC dependency. Hybrid X25519+ML-KEM groups still contain an ECC component; this does not imply hybrid compromise.
 
-`ecc: true` indicates an ECC dependency, `false` indicates a recognized non-ECC family, `null` indicates unknown. It never indicates exploitability. Peer certificates are not necessarily a complete trust chain. The path_validation object separately records a path reconstructed from the same presented certificates using cryptography WebPKI server policy and the selected trust store, including hostname/IP identity verification. OpenSSL diagnostic verification is separate and does not abort collection. This is a scoped inventory assessment, not a substitute for application-specific trust enforcement. One handshake cannot enumerate all supported groups or alternate chains. Unsupported algorithms or groups may be unknown. No JKS, PKCS#12, HSM, cloud inventory or SSH support in v0.5.0. Files must be supplied explicitly as PEM or DER. Reports include certificate subjects and endpoint names; handle as internal inventory data.
+`ecc: true` indicates an ECC dependency, `false` indicates a recognized non-ECC family, `null` indicates unknown. It never indicates exploitability. Peer certificates are not necessarily a complete trust chain. The path_validation object separately records a path reconstructed from the same presented certificates using cryptography WebPKI server policy and the selected trust store, including hostname/IP identity verification. OpenSSL diagnostic verification is separate and does not abort collection. This is a scoped inventory assessment, not a substitute for application-specific trust enforcement. One handshake cannot enumerate all supported groups or alternate chains. Unsupported algorithms or groups may be unknown. No JKS, PKCS#12, HSM, cloud inventory or SSH support in v0.6.0. Files must be supplied explicitly as PEM or DER. Reports include certificate subjects and endpoint names; handle as internal inventory data.
 
 Exit codes: 0 = collection succeeded (not a security pass), 2 = invalid arguments or collection errors. Partial results remain in JSON when collection errors occur.
 
@@ -104,6 +104,21 @@ Only supported TLS URI schemes become candidates. Plaintext or unsupported schem
 The github-copilot profile is a dated, offline seed list of concrete hosts from the official [Copilot allowlist](https://docs.github.com/en/copilot/reference/copilot-allowlist-reference), reviewed 2026-12-08. It is not a complete allowlist, traffic capture, connectivity test or statement of actual service use. Wildcards and tenant-specific endpoints are reported as unresolved, never expanded automatically. Add concrete hosts from approved IDE/proxy logs or administrator-provided inventories. TLS observations do not require SSO login but do not establish access to the application.
 
 Java JKS/PKCS12 truststore parsing and authenticated proxies remain unsupported. Use an approved public PEM CA export for --ca-file.
+
+## Offline reporting and comparison
+
+```sh
+eccscan report --input developer=dev.json --input runner=runner.json > aggregate.json
+eccscan report --input developer=dev.json --input runner=runner.json --format html > exposure.html
+eccscan report --input developer=dev.json --format csv > connections.csv
+eccscan report --input developer=current.json --baseline developer=baseline.json > changes.json
+```
+
+Supply one original JSON inventory per unique observation-point label. Labels are operator-provided; use different labels for different clusters, network paths or collection contexts. Input files are read only, up to 64 MiB each. SHA-256 identifies source bytes for provenance, not authenticity. Keep original JSON files for full certificate evidence and diagnostics. The aggregate retains certificate fingerprints, selected handshake and trust metadata, per-source gap counts and reasons, and normalized observations. No network requests or telemetry.
+
+Observation coverage means observed, established connections with a validated path and recorded fingerprints divided by listed nonduplicate connection rows. Failed, partial, invalid and planned rows remain in the denominator; validated duplicate references are counted separately. Inaccessible or undiscovered resources are reported as gaps rather than invented endpoint counts. A missing denominator is null, not 100 percent. This metric is not enterprise-wide coverage, algorithm completeness or a security verdict. Static discovery candidates are planned, not observed. Legacy and certificate-only inputs without per-target evidence are retained as provenance and a coverage gap, not treated as connection inventories.
+
+Comparison matches observation point, platform, resource, endpoint, identity, proxy and requested TLS version. It records changes in selected evidence and fingerprints. Ambiguous or unmatchable rows remain explicit. A row missing from the current report does not establish that the endpoint was decommissioned. Different trust stores may change path results. Reports without requested TLS version cannot be matched reliably. CSV exports observation rows only; use JSON or HTML for gap summaries and comparison. HTML escapes report values and uses no JavaScript; spreadsheet-sensitive CSV cells are prefixed to reduce formula-injection risk. Exit 0 means reporting completed, not that the inputs had no gaps.
 
 ## Trust path assessment
 
