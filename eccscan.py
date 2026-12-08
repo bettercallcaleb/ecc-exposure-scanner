@@ -7,6 +7,8 @@ import sys
 import ssl
 import datetime
 import hashlib
+from urllib.parse import urlsplit
+from urllib.request import getproxies_environment, proxy_bypass_environment
 from pathlib import Path
 
 from cryptography import x509
@@ -161,7 +163,83 @@ def observed_exposure(records, handshake, validation):
     return 'NO_ECC_DETECTED_IN_OBSERVED_SCOPE'
 
 
-def inspect_tls(host, port, version, timeout, sni=None, ca_file=None, intermediates=()):
+TARGET_SCHEMES = {
+    'https': (443, None), 'tls': (443, None), 'ldaps': (636, None),
+    'smtps': (465, None), 'amqps': (5671, None), 'imaps': (993, None),
+    'pop3s': (995, None), 'smtp': (587, 'smtp'), 'ldap': (389, 'ldap'),
+    'imap': (143, 'imap'), 'pop3': (110, 'pop3'),
+    'postgresql': (5432, 'postgres'), 'mysql': (3306, 'mysql'),
+    'nntp': (119, 'nntp'), 'ftps': (21, 'ftp'),
+}
+
+
+def normalized_host(host):
+    if not host or any(c.isspace() or ord(c) < 32 for c in host) or '%' in host:
+        raise ValueError('invalid hostname')
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        host = host.encode('idna').decode('ascii').lower()
+        if len(host) > 253 or not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in host.rstrip('.').split('.')):
+            raise ValueError('invalid hostname')
+        return host
+
+
+def parse_target(raw):
+    if not raw or any(c.isspace() or ord(c) < 32 for c in raw):
+        raise ValueError('invalid target')
+    try:
+        ip = ipaddress.ip_address(raw)
+        return str(ip), 443, 'tls', None
+    except ValueError:
+        pass
+    explicit = '://' in raw
+    parsed = urlsplit(raw if explicit else '//' + raw)
+    scheme = parsed.scheme.lower() if explicit else 'tls'
+    if scheme not in TARGET_SCHEMES or parsed.username is not None or parsed.password is not None:
+        raise ValueError('unsupported scheme or credentials in target')
+    if (parsed.path and scheme != 'https') or parsed.query or parsed.fragment:
+        raise ValueError('unsupported path, query or fragment')
+    host = normalized_host(parsed.hostname)
+    default_port, starttls = TARGET_SCHEMES[scheme]
+    port = parsed.port if parsed.port is not None else default_port
+    if not 1 <= port <= 65535:
+        raise ValueError('invalid port')
+    return host, port, scheme, starttls
+
+
+def authority(host, port):
+    return f'[{host}]:{port}' if ':' in host else f'{host}:{port}'
+
+
+def proxy_address(raw):
+    if any(c.isspace() or ord(c) < 32 for c in raw):
+        raise ValueError('invalid proxy')
+    parsed = urlsplit(raw if '://' in raw else 'http://' + raw)
+    if parsed.scheme != 'http' or parsed.username is not None or parsed.password is not None or parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+        raise ValueError('unsupported proxy configuration')
+    host = normalized_host(parsed.hostname)
+    port = parsed.port if parsed.port is not None else 8080
+    if not 1 <= port <= 65535:
+        raise ValueError('invalid proxy port')
+    return authority(host, port)
+
+
+def select_proxy(host, port, explicit=None, use_env=False):
+    if explicit:
+        return proxy_address(explicit), 'explicit_http_connect'
+    if not use_env:
+        return None, 'direct'
+    proxies = getproxies_environment()
+    if proxy_bypass_environment(authority(host, port), proxies):
+        return None, 'environment_no_proxy'
+    configured = proxies.get('https') or proxies.get('all') or proxies.get('http')
+    if configured:
+        return proxy_address(configured), 'environment_http_connect'
+    return None, 'environment_no_proxy_configured'
+
+
+def inspect_tls(host, port, version, timeout, sni=None, ca_file=None, intermediates=(), starttls=None, proxy=None):
     if not host or host.startswith('-') or any(c.isspace() or ord(c) < 32 for c in host):
         raise ValueError('invalid host')
     try:
@@ -183,6 +261,10 @@ def inspect_tls(host, port, version, timeout, sni=None, ca_file=None, intermedia
             ipaddress.ip_address(host)
         except ValueError:
             args += ['-servername', host]
+    if starttls:
+        args += ['-starttls', starttls]
+    if proxy:
+        args += ['-proxy', proxy]
     if ca_file:
         args += ['-CAfile', str(ca_file), '-no-CApath', '-no-CAstore']
     if version != 'auto':
@@ -208,6 +290,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Read-only ECC dependency inventory; not a vulnerability scanner')
     parser.add_argument('files', nargs='*', type=Path)
     parser.add_argument('--tls-host')
+    parser.add_argument('--target', action='append', default=[])
+    parser.add_argument('--targets-file', action='append', type=Path, default=[])
+    proxy_group = parser.add_mutually_exclusive_group()
+    proxy_group.add_argument('--proxy')
+    proxy_group.add_argument('--proxy-env', action='store_true')
+    proxy_group.add_argument('--direct', action='store_true')
     parser.add_argument('--port', type=int, default=443)
     parser.add_argument('--sni')
     parser.add_argument('--ca-file', type=Path)
@@ -216,10 +304,15 @@ def main(argv=None):
     parser.add_argument('--tls-version', choices=['auto', '1.2', '1.3'], default='auto')
     parser.add_argument('--timeout', type=float, default=10)
     args = parser.parse_args(argv)
-    if not args.files and not args.tls_host:
+    has_targets = bool(args.target or args.targets_file)
+    if args.tls_host and has_targets:
+        parser.error('use --tls-host or batch targets, not both')
+    if has_targets and (args.sni or args.port != 443):
+        parser.error('--sni and --port are only supported with --tls-host; use a target URL with a port')
+    if not args.files and not args.tls_host and not has_targets:
         parser.error('provide certificate files or an authorized TLS host')
-    if not args.tls_host and (args.ca_file or args.intermediate or args.require_valid_path):
-        parser.error('TLS verification options require --tls-host')
+    if not (args.tls_host or has_targets) and (args.ca_file or args.intermediate or args.require_valid_path or args.proxy or args.proxy_env or args.direct):
+        parser.error('TLS verification options require a network target')
     if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 120:
         parser.error('invalid port or timeout')
     report = {'schema_version': 1, 'classification': 'algorithm dependency only; no vulnerability determination', 'certificates': [], 'tls': [], 'errors': []}
@@ -230,7 +323,7 @@ def main(argv=None):
             report['errors'].extend(errors)
         except OSError as exc:
             report['errors'].append({'source': str(path), 'error': type(exc).__name__})
-    if args.tls_host:
+    if args.tls_host or has_targets:
         try:
             intermediates = []
             for path in args.intermediate:
@@ -239,14 +332,60 @@ def main(argv=None):
                 if not blocks or data.count(b'-----BEGIN CERTIFICATE-----') != len(blocks):
                     raise ValueError('invalid intermediate bundle')
                 intermediates.extend(x509.load_pem_x509_certificate(block) for block in blocks)
-            records, handshake, errors = inspect_tls(args.tls_host, args.port, args.tls_version, args.timeout, args.sni, args.ca_file, intermediates)
-            report['certificates'].extend(records)
-            report['tls'].append(handshake)
-            if args.require_valid_path and handshake['path_validation']['status'] != 'VALID':
-                errors.append({'source': args.tls_host, 'error': 'required certificate path not validated'})
-            report['errors'].extend(errors)
-        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-            report['errors'].append({'source': args.tls_host, 'error': type(exc).__name__})
+        except (OSError, ValueError) as exc:
+            report['errors'].append({'source': 'intermediate_bundle', 'error': type(exc).__name__})
+            print(json.dumps(report, indent=2, ensure_ascii=True))
+            return 2
+        targets = [(None, raw) for raw in args.target]
+        for file in args.targets_file:
+            try:
+                for line in file.read_text(encoding='utf-8').splitlines():
+                    line = line.strip()
+                    if line and not line.startswith('#'):
+                        targets.append((None, line))
+            except (OSError, UnicodeError) as exc:
+                report['errors'].append({'source': 'targets_file', 'error': type(exc).__name__})
+        if args.tls_host:
+            targets = [('legacy', args.tls_host)]
+        seen = {}
+        report['target_results'] = []
+        for index, (mode, raw) in enumerate(targets, 1):
+            row = {'target_id': index, 'status': 'UNKNOWN', 'ecc_exposure': 'UNKNOWN'}
+            report['target_results'].append(row)
+            source = f'target:{index}'
+            try:
+                if mode == 'legacy':
+                    host, port, scheme, upgrade = normalized_host(raw), args.port, 'tls', None
+                else:
+                    host, port, scheme, upgrade = parse_target(raw)
+                identity = normalized_host(args.sni) if args.sni else host
+                row.update({'host': host, 'port': port, 'scheme': scheme, 'identity': identity})
+                proxy, proxy_mode = select_proxy(host, port, args.proxy, args.proxy_env or (has_targets and not args.direct))
+                row.update({'proxy_mode': proxy_mode, 'proxy': proxy})
+                key = (host, port, upgrade, identity, proxy, args.tls_version)
+                if key in seen:
+                    row['status'] = 'DUPLICATE'
+                    row['duplicate_of'] = seen[key]
+                    continue
+                seen[key] = index
+                if mode == 'legacy' and not proxy and not upgrade:
+                    records, handshake, errors = inspect_tls(host, port, args.tls_version, args.timeout, args.sni, args.ca_file, intermediates)
+                else:
+                    records, handshake, errors = inspect_tls(host, port, args.tls_version, args.timeout, args.sni, args.ca_file, intermediates, starttls=upgrade, proxy=proxy)
+                handshake.update({'target_id': index, 'scheme': scheme, 'proxy_mode': proxy_mode, 'proxy': proxy, 'upstream_visibility': 'UNKNOWN' if proxy else 'DIRECT_CONNECTION_OBSERVED'})
+                report['certificates'].extend({**record, 'target_id': index} for record in records)
+                report['tls'].append(handshake)
+                row['ecc_exposure'] = handshake.get('ecc_exposure', 'UNKNOWN')
+                row['status'] = 'PARTIAL' if errors or handshake['path_validation']['status'] != 'VALID' else 'OBSERVED'
+                if args.require_valid_path and handshake['path_validation']['status'] != 'VALID':
+                    errors.append({'source': source, 'error': 'required certificate path not validated'})
+                report['errors'].extend({**error, 'target_id': index} for error in errors)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                row['status'] = 'ERROR'
+                row['error'] = type(exc).__name__
+                report['errors'].append({'source': source, 'error': type(exc).__name__})
+        if not targets:
+            report['errors'].append({'source': 'targets', 'error': 'empty target list'})
     print(json.dumps(report, indent=2, ensure_ascii=True))
     return 2 if report['errors'] else 0
 
