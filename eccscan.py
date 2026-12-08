@@ -287,6 +287,10 @@ def inspect_tls(host, port, version, timeout, sni=None, ca_file=None, intermedia
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == 'report':
+        import eccreport
+        return eccreport.main(argv[1:])
     parser = argparse.ArgumentParser(description='Read-only ECC dependency inventory; not a vulnerability scanner')
     parser.add_argument('files', nargs='*', type=Path)
     parser.add_argument('--tls-host')
