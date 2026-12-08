@@ -290,6 +290,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Read-only ECC dependency inventory; not a vulnerability scanner')
     parser.add_argument('files', nargs='*', type=Path)
     parser.add_argument('--tls-host')
+    parser.add_argument('--discover-config', action='append', type=Path, default=[])
+    parser.add_argument('--profile', action='append', choices=['github-copilot'], default=[])
+    parser.add_argument('--emit-targets', action='store_true')
     platform = parser.add_mutually_exclusive_group()
     platform.add_argument('--openshift', action='store_true')
     platform.add_argument('--kubernetes', action='store_true')
@@ -314,6 +317,19 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 120:
         parser.error('invalid port or timeout')
+    if args.discover_config or args.profile:
+        if args.openshift or args.kubernetes or args.files or args.target or args.targets_file or args.tls_host or args.namespace or args.accessible_namespaces or args.all_namespaces or args.discover_only or args.ca_file or args.intermediate or args.proxy or args.proxy_env or args.direct or args.sni or args.port != 443 or args.require_valid_path or args.tls_version != 'auto':
+            parser.error('offline discovery cannot be combined with scan options')
+        import eccdiscover
+        result = eccdiscover.discover(args.discover_config, args.profile)
+        if args.emit_targets:
+            for row in result['candidates']:
+                print(row['target'])
+        else:
+            print(json.dumps(result, indent=2, ensure_ascii=True))
+        return 2 if result['gaps'] or not result['candidates'] else 0
+    if args.emit_targets:
+        parser.error('--emit-targets requires offline discovery')
     if args.openshift or args.kubernetes:
         if args.files or args.tls_host or args.target or args.targets_file or args.sni or args.port != 443 or args.intermediate:
             parser.error('Cluster mode cannot be combined with explicit targets or intermediate bundles')
