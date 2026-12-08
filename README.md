@@ -32,7 +32,7 @@ Only connect to systems you own or are authorized to inventory. File-only mode m
 
 The JSON output separates subject public-key family/curve, issuer signature algorithm OID, certificate SHA-256 fingerprint, CA Basic Constraints, and observed TLS key exchange, cipher and peer signature type. An RSA leaf signed by an ECC CA is still an ECC dependency. An RSA chain with an X25519 handshake also has an ECC dependency. Hybrid X25519+ML-KEM groups still contain an ECC component; this does not imply hybrid compromise.
 
-`ecc: true` indicates an ECC dependency, `false` indicates a recognized non-ECC family, `null` indicates unknown. It never indicates exploitability. Peer certificates are not necessarily a complete trust chain. The path_validation object separately records a path reconstructed from the same presented certificates using cryptography WebPKI server policy and the selected trust store, including hostname/IP identity verification. OpenSSL diagnostic verification is separate and does not abort collection. This is a scoped inventory assessment, not a substitute for application-specific trust enforcement. One handshake cannot enumerate all supported groups or alternate chains. Unsupported algorithms or groups may be unknown. No JKS, PKCS#12, HSM, cloud inventory or SSH support in v0.3.0. Files must be supplied explicitly as PEM or DER. Reports include certificate subjects and endpoint names; handle as internal inventory data.
+`ecc: true` indicates an ECC dependency, `false` indicates a recognized non-ECC family, `null` indicates unknown. It never indicates exploitability. Peer certificates are not necessarily a complete trust chain. The path_validation object separately records a path reconstructed from the same presented certificates using cryptography WebPKI server policy and the selected trust store, including hostname/IP identity verification. OpenSSL diagnostic verification is separate and does not abort collection. This is a scoped inventory assessment, not a substitute for application-specific trust enforcement. One handshake cannot enumerate all supported groups or alternate chains. Unsupported algorithms or groups may be unknown. No JKS, PKCS#12, HSM, cloud inventory or SSH support in v0.4.0. Files must be supplied explicitly as PEM or DER. Reports include certificate subjects and endpoint names; handle as internal inventory data.
 
 Exit codes: 0 = collection succeeded (not a security pass), 2 = invalid arguments or collection errors. Partial results remain in JSON when collection errors occur.
 
@@ -54,6 +54,28 @@ New batch mode honors HTTPS_PROXY, ALL_PROXY, HTTP_PROXY (in that order) and NO_
 Results describe the chain visible from the scanner; when a proxy is used, upstream visibility remains UNKNOWN. Even a direct connection may traverse a transparent inspection appliance. No claim is made about unseen backend connections or the absence of TLS inspection.
 
 target_results associates observations, errors and duplicate_of references with each input. Equivalent host/port/upgrade/identity/proxy/version targets are probed once per run; this is not a guarantee of coverage across all load-balanced instances. OBSERVED describes collection and one validated path; PARTIAL and ERROR are not security passes. Batch mode is sequential; no automatic retries, background jobs or resume in this version.
+
+## OpenShift self-service inventory
+
+Requires an installed, authenticated oc CLI and authorization for the chosen scope. Discovery uses the current context; it never logs in, changes project, creates pods, reads Secrets, executes containers or port-forwards.
+
+```sh
+eccscan --openshift --discover-only
+eccscan --openshift -n my-project
+eccscan --openshift -n app-dev -n app-uat --ca-file corporate-ca.pem
+eccscan --openshift --accessible-namespaces
+eccscan --openshift --all-namespaces --discover-only
+```
+
+Review discovery-only output before probing. Only scan endpoints you are authorized to access. Project listing is best-effort, not proof that all projects with partial RBAC permissions are visible. Full-cluster mode requires the corresponding list permissions; denied APIs are recorded as gaps. The discovery report is separate from the endpoint batch schema.
+
+Admitted edge routes are scanned individually: shared ingress certificate and policy equivalence cannot yet be proven, so no cross-host deduplication is performed. Passthrough and re-encrypt routes enumerate the frontend and matching Pod-referenced EndpointSlice or Endpoints entries, including alternate services and not-ready endpoints. Ambiguous ports, external/non-Pod backends and multiple routers are recorded as gaps. A Pod targetRef is inventory evidence, not a network identity guarantee.
+
+Re-encrypt backend probes use a service DNS identity as an assessment hypothesis and sanitized public destination CA certificates when configured. They do not reproduce router SNI, TLS policy or trust configuration. Consequently backend observations remain PARTIAL, and a negative ECC result is UNKNOWN for that connection. Raw Route objects may contain private keys in process memory when using oc get; raw API output is never serialized, cached or logged by this tool. Environments prohibiting even transient access to these fields should not run Route discovery.
+
+Service TLS candidates are inferred from explicit port names or appProtocol, not arbitrary port scanning. Service DNS and Pod endpoints, headless services and declared LoadBalancer addresses are supported where reachable. NodePort node enumeration, ExternalName, standalone Pods, service mesh mTLS and Gateway backend inference remain gaps or unsupported. Ingress TLS hosts and programmed Gateway HTTPS/TLS listeners with concrete hostnames are supported; wildcard hosts and backend TLS require additional evidence.
+
+The scanner respects environment proxy configuration unless explicitly configured otherwise. Internal endpoints may be unreachable from a developer laptop; use an existing authorized runner on the appropriate network. No fallback to bypass a proxy. Results report gaps and per-connection observations; exit 2 indicates gaps or incomplete probes, not a vulnerability verdict. OpenShift discovery has fixture-based tests, not real-cluster validation.
 
 ## Trust path assessment
 

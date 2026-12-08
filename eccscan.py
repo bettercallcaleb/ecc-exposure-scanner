@@ -290,6 +290,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Read-only ECC dependency inventory; not a vulnerability scanner')
     parser.add_argument('files', nargs='*', type=Path)
     parser.add_argument('--tls-host')
+    parser.add_argument('--openshift', action='store_true')
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('-n', '--namespace', action='append', default=[])
+    scope.add_argument('--accessible-namespaces', action='store_true')
+    scope.add_argument('--all-namespaces', action='store_true')
+    parser.add_argument('--discover-only', action='store_true')
     parser.add_argument('--target', action='append', default=[])
     parser.add_argument('--targets-file', action='append', type=Path, default=[])
     proxy_group = parser.add_mutually_exclusive_group()
@@ -304,6 +310,18 @@ def main(argv=None):
     parser.add_argument('--tls-version', choices=['auto', '1.2', '1.3'], default='auto')
     parser.add_argument('--timeout', type=float, default=10)
     args = parser.parse_args(argv)
+    if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 120:
+        parser.error('invalid port or timeout')
+    if args.openshift:
+        if args.files or args.tls_host or args.target or args.targets_file or args.sni or args.port != 443 or args.intermediate:
+            parser.error('OpenShift mode cannot be combined with explicit targets or intermediate bundles')
+        import eccshift
+        result = eccshift.run(args)
+        print(json.dumps(result, indent=2, ensure_ascii=True))
+        incomplete = bool(result['gaps']) or any(r['status'] in {'ERROR', 'PARTIAL'} for r in result['connections'])
+        return 2 if incomplete else 0
+    if args.namespace or args.accessible_namespaces or args.all_namespaces or args.discover_only:
+        parser.error('OpenShift options require --openshift')
     has_targets = bool(args.target or args.targets_file)
     if args.tls_host and has_targets:
         parser.error('use --tls-host or batch targets, not both')
