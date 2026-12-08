@@ -29,11 +29,14 @@ def get(oc, resource, namespace=None, all_namespaces=False, timeout=15):
         return [], 'API_ERROR'
 
 
-def current_namespace(oc, timeout):
+def current_namespace(oc, timeout, kubernetes=False):
     try:
-        r = subprocess.run([oc, 'project', '-q'], capture_output=True, timeout=timeout, check=False)
+        cmd = [oc, 'config', 'view', '--minify', '-o', 'jsonpath={.contexts[0].context.namespace}'] if kubernetes else [oc, 'project', '-q']
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
         if r.returncode == 0:
             name = r.stdout.decode().strip()
+            if kubernetes and not name:
+                name = 'default'
             if name and all(c.isalnum() or c == '-' for c in name):
                 return name
     except (OSError, UnicodeError, subprocess.TimeoutExpired):
@@ -54,9 +57,10 @@ def tls_hint(port):
         or name.startswith(('https-', 'tls-')) or app in {'https', 'kubernetes.io/wss', 'tls'})
 
 
-def discover(oc='oc', namespaces=(), accessible=False, all_namespaces=False, timeout=15):
+def discover(oc='oc', namespaces=(), accessible=False, all_namespaces=False, timeout=15, kubernetes=False):
     inventory = {'scope': 'all_namespaces' if all_namespaces else 'accessible_projects' if accessible else 'explicit_or_current',
                  'namespaces': [], 'discovery': [], 'connections': [], 'gaps': []}
+    inventory['platform'] = 'kubernetes' if kubernetes else 'openshift'
     private_ca = {}
     def gap(namespace, resource, name, reason):
         inventory['gaps'].append({'namespace': namespace, 'resource': resource, 'name': name, 'status': 'UNKNOWN', 'reason': reason})
@@ -96,12 +100,12 @@ def discover(oc='oc', namespaces=(), accessible=False, all_namespaces=False, tim
                 row['destination_ca_configured'] = 'INVALID'
         inventory['connections'].append(row)
     if accessible:
-        projects, status = read('projects')
+        projects, status = read('namespaces' if kubernetes else 'projects')
         if status != 'OK':
             gap(None, 'projects', None, 'PROJECT_ENUMERATION_'+status)
         namespaces = sorted({p.get('metadata', {}).get('name') for p in projects if p.get('metadata', {}).get('name')})
     elif not all_namespaces and not namespaces:
-        ns = current_namespace(oc, timeout)
+        ns = current_namespace(oc, timeout, kubernetes=True) if kubernetes else current_namespace(oc, timeout)
         namespaces = [ns] if ns else []
         if not ns:
             gap(None, 'projects', None, 'CURRENT_PROJECT_UNKNOWN')
@@ -116,7 +120,11 @@ def discover(oc='oc', namespaces=(), accessible=False, all_namespaces=False, tim
         data = {}
         states = {}
         for resource in resources:
-            data[resource], states[resource] = read(resource, ns, all_namespaces)
+            if kubernetes and resource == resources[0]:
+                data[resource], states[resource] = [], 'NOT_APPLICABLE'
+                inventory['discovery'].append({'resource': resource, 'namespace': ns, 'status': 'NOT_APPLICABLE', 'count': 0})
+            else:
+                data[resource], states[resource] = read(resource, ns, all_namespaces)
         routes, services, slices, endpoints, ingresses, gateways = (data[r] for r in resources)
         slice_map = {}
         for item in slices:
@@ -247,7 +255,7 @@ def discover(oc='oc', namespaces=(), accessible=False, all_namespaces=False, tim
                 add(namespace, 'Gateway', name, 'frontend', host, listener.get('port'), listener=listener.get('name'))
             gap(namespace, 'Gateway', name, 'GATEWAY_BACKEND_TLS_NOT_INFERRED')
         for resource, status in states.items():
-            if status != 'OK' and not (resource == resources[-1] and status == 'NOT_AVAILABLE'):
+            if status not in {'OK', 'NOT_APPLICABLE'} and not (resource == resources[-1] and status == 'NOT_AVAILABLE'):
                 gap(ns, resource, None, status)
         if all_namespaces:
             inventory['namespaces'] = sorted({ref(o)[0] for items in data.values() for o in items if ref(o)[0]})
@@ -259,7 +267,8 @@ def discover(oc='oc', namespaces=(), accessible=False, all_namespaces=False, tim
 
 def run(args):
     from eccscan import inspect_tls, select_proxy
-    inventory, private_ca = discover(namespaces=args.namespace, accessible=args.accessible_namespaces,
+    kubernetes = getattr(args, 'kubernetes', False)
+    inventory, private_ca = discover(oc='kubectl' if kubernetes else 'oc', kubernetes=kubernetes, namespaces=args.namespace, accessible=args.accessible_namespaces,
                                      all_namespaces=args.all_namespaces, timeout=args.timeout)
     if args.discover_only:
         return inventory

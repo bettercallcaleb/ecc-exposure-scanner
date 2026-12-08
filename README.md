@@ -55,7 +55,7 @@ Results describe the chain visible from the scanner; when a proxy is used, upstr
 
 target_results associates observations, errors and duplicate_of references with each input. Equivalent host/port/upgrade/identity/proxy/version targets are probed once per run; this is not a guarantee of coverage across all load-balanced instances. OBSERVED describes collection and one validated path; PARTIAL and ERROR are not security passes. Batch mode is sequential; no automatic retries, background jobs or resume in this version.
 
-## OpenShift self-service inventory
+## OpenShift and Kubernetes self-service inventory
 
 Requires an installed, authenticated oc CLI and authorization for the chosen scope. Discovery uses the current context; it never logs in, changes project, creates pods, reads Secrets, executes containers or port-forwards.
 
@@ -66,6 +66,17 @@ eccscan --openshift -n app-dev -n app-uat --ca-file corporate-ca.pem
 eccscan --openshift --accessible-namespaces
 eccscan --openshift --all-namespaces --discover-only
 ```
+
+Native Kubernetes uses kubectl instead of oc:
+
+```sh
+eccscan --kubernetes --discover-only
+eccscan --kubernetes -n my-namespace
+eccscan --kubernetes --accessible-namespaces --discover-only
+eccscan --kubernetes --all-namespaces --discover-only
+```
+
+Native mode uses the current kubeconfig namespace (default when unset), skips OpenShift-specific Routes, and enumerates namespaces when authorized. Kubernetes does not offer a general API to enumerate all namespaces in which a user has any permissions; if namespace listing is denied, supply explicit namespaces. The current namespace remains usable without cluster-wide listing permissions.
 
 Review discovery-only output before probing. Only scan endpoints you are authorized to access. Project listing is best-effort, not proof that all projects with partial RBAC permissions are visible. Full-cluster mode requires the corresponding list permissions; denied APIs are recorded as gaps. The discovery report is separate from the endpoint batch schema.
 

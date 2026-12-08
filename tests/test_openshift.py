@@ -124,6 +124,29 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(result['connections'][0]['resource'], 'Gateway')
         self.assertTrue(any(g['reason'] == 'GATEWAY_BACKEND_TLS_NOT_INFERRED' for g in result['gaps']))
 
+    def test_kubernetes_current_context(self):
+        response = SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+        with patch('eccshift.subprocess.run', return_value=response) as run:
+            self.assertEqual(eccshift.current_namespace('kubectl', 5, kubernetes=True), 'default')
+        self.assertEqual(run.call_args.args[0][:4], ['kubectl', 'config', 'view', '--minify'])
+
+    def test_kubernetes_discovery(self):
+        data = {'namespaces': [{'metadata': {'name': 'dev'}}], 'services': [],
+                'routes.route.openshift.io': [route('ignored', 'edge')]}
+        with patch('eccshift.get', side_effect=api(data)) as read:
+            result, _ = eccshift.discover(oc='kubectl', kubernetes=True, accessible=True)
+        self.assertEqual(result['platform'], 'kubernetes')
+        self.assertEqual(result['namespaces'], ['dev'])
+        self.assertFalse(result['connections'])
+        self.assertFalse(any(c.args[1] == 'routes.route.openshift.io' for c in read.call_args_list))
+        self.assertTrue(any(r['status'] == 'NOT_APPLICABLE' for r in result['discovery']))
+
+    def test_kubernetes_denied_namespace_list(self):
+        with patch('eccshift.get', side_effect=api({}, denied=['namespaces'])):
+            result, _ = eccshift.discover(oc='kubectl', kubernetes=True, accessible=True)
+        self.assertFalse(result['namespaces'])
+        self.assertTrue(any(g['reason'] == 'PROJECT_ENUMERATION_ACCESS_DENIED' for g in result['gaps']))
+
     def test_no_oc_mutation_or_raw_error_output(self):
         response = SimpleNamespace(returncode=1, stdout=b'', stderr=b'Forbidden PRIVATE_KEY_SENTINEL')
         with patch('eccshift.subprocess.run', return_value=response) as run:
