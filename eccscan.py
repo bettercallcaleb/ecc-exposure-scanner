@@ -4,9 +4,13 @@ import json
 import re
 import subprocess
 import sys
+import ssl
+import datetime
+import hashlib
 from pathlib import Path
 
 from cryptography import x509
+from cryptography.x509.verification import PolicyBuilder, Store, VerificationError
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, ed448, rsa, dsa, x25519, x448
 
@@ -89,7 +93,75 @@ def parse_handshake(output):
     return {'established': established, 'protocol': protocol, 'cipher': cipher, 'key_exchange': group_info(group) if established else group_info(None), 'peer_signature_type': field(r'^\s*Peer signature type:\s*([^\r\n]+)'), 'verify_return_code': verify}
 
 
-def inspect_tls(host, port, version, timeout, sni=None):
+def load_trust(ca_file=None):
+    if ca_file:
+        data = Path(ca_file).read_bytes()
+        blocks = PEM.findall(data)
+        if not blocks or data.count(b'-----BEGIN CERTIFICATE-----') != len(blocks):
+            raise ValueError('invalid CA bundle')
+        anchors = [x509.load_pem_x509_certificate(block) for block in blocks]
+        source = 'explicit_ca_bundle'
+    else:
+        context = ssl.create_default_context()
+        anchors = [x509.load_der_x509_certificate(der) for der in context.get_ca_certs(binary_form=True)]
+        source = 'system_enumerated_ca_certificates'
+    if not anchors:
+        raise ValueError('empty trust store')
+    unique = {cert.fingerprint(hashes.SHA256()): cert for cert in anchors}
+    return list(unique.values()), source
+
+
+def verify_path(data, identity, ca_file=None, intermediates=()):
+    report = {'status': 'UNKNOWN', 'identity': identity, 'policy': 'cryptography_webpki_server', 'revocation': 'NOT_CHECKED', 'aia': 'NOT_FETCHED', 'trust_source': None, 'validated_chain': [], 'error': None}
+    try:
+        blocks = PEM.findall(data)
+        if not blocks or data.count(b'-----BEGIN CERTIFICATE-----') != len(blocks):
+            raise ValueError('missing or incomplete presented chain')
+        peer = [x509.load_pem_x509_certificate(block) for block in blocks]
+        anchors, source = load_trust(ca_file)
+        report['trust_source'] = source
+        report['trust_anchor_count'] = len(anchors)
+        report['trust_store_id'] = hashlib.sha256(b''.join(sorted(c.fingerprint(hashes.SHA256()) for c in anchors))).hexdigest()
+        try:
+            subject = x509.IPAddress(ipaddress.ip_address(identity))
+        except ValueError:
+            subject = x509.DNSName(identity.encode('idna').decode('ascii'))
+        verifier = PolicyBuilder().store(Store(anchors)).time(datetime.datetime.now(datetime.timezone.utc)).build_server_verifier(subject)
+        try:
+            chain = verifier.verify(peer[0], peer[1:] + list(intermediates))
+        except VerificationError:
+            report['status'] = 'NOT_VALIDATED'
+            report['error'] = 'no valid path under selected policy and available certificates'
+            return report
+        report['validated_chain'] = [
+            {**describe(cert), 'role': 'trust_anchor' if i == len(chain)-1 else 'leaf' if i == 0 else 'intermediate',
+             'signature_used_in_path': i != len(chain)-1}
+            for i, cert in enumerate(chain)
+        ]
+        report['status'] = 'VALID'
+    except Exception as exc:
+        report['error'] = type(exc).__name__
+    return report
+
+
+def observed_exposure(records, handshake, validation):
+    values = [item['public_key']['ecc'] for item in records]
+    values += [item['signature']['ecc'] for item in records]
+    for item in validation['validated_chain']:
+        values.append(item['public_key']['ecc'])
+        if item['signature_used_in_path']:
+            values.append(item['signature']['ecc'])
+    values.append(handshake['key_exchange']['ecc'])
+    peer = (handshake.get('peer_signature_type') or '').lower()
+    values.append(True if any(x in peer for x in ('ecdsa', 'ed25519', 'ed448')) else False if peer in {'rsa', 'rsa-pss', 'dsa'} else None)
+    if True in values:
+        return 'ECC_DETECTED'
+    if validation['status'] != 'VALID' or not handshake['established'] or None in values:
+        return 'UNKNOWN'
+    return 'NO_ECC_DETECTED_IN_OBSERVED_SCOPE'
+
+
+def inspect_tls(host, port, version, timeout, sni=None, ca_file=None, intermediates=()):
     if not host or host.startswith('-') or any(c.isspace() or ord(c) < 32 for c in host):
         raise ValueError('invalid host')
     try:
@@ -111,6 +183,8 @@ def inspect_tls(host, port, version, timeout, sni=None):
             ipaddress.ip_address(host)
         except ValueError:
             args += ['-servername', host]
+    if ca_file:
+        args += ['-CAfile', str(ca_file), '-no-CApath', '-no-CAstore']
     if version != 'auto':
         args += ['-tls1_2' if version == '1.2' else '-tls1_3']
     result = subprocess.run(args, input=b'', capture_output=True, timeout=timeout, check=False)
@@ -122,6 +196,11 @@ def inspect_tls(host, port, version, timeout, sni=None):
         errors.append({'source': target, 'error': 'TLS probe did not complete cleanly'})
     if handshake['established'] and handshake['key_exchange']['ecc'] is None:
         errors.append({'source': target, 'error': 'key exchange family unknown'})
+    validation = verify_path(result.stdout, sni or host, ca_file, intermediates)
+    handshake['path_validation'] = validation
+    handshake['ecc_exposure'] = observed_exposure(records, handshake, validation)
+    if errors and handshake['ecc_exposure'] != 'ECC_DETECTED':
+        handshake['ecc_exposure'] = 'UNKNOWN'
     return records, handshake, errors
 
 
@@ -131,11 +210,16 @@ def main(argv=None):
     parser.add_argument('--tls-host')
     parser.add_argument('--port', type=int, default=443)
     parser.add_argument('--sni')
+    parser.add_argument('--ca-file', type=Path)
+    parser.add_argument('--intermediate', action='append', type=Path, default=[])
+    parser.add_argument('--require-valid-path', action='store_true')
     parser.add_argument('--tls-version', choices=['auto', '1.2', '1.3'], default='auto')
     parser.add_argument('--timeout', type=float, default=10)
     args = parser.parse_args(argv)
     if not args.files and not args.tls_host:
         parser.error('provide certificate files or an authorized TLS host')
+    if not args.tls_host and (args.ca_file or args.intermediate or args.require_valid_path):
+        parser.error('TLS verification options require --tls-host')
     if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 120:
         parser.error('invalid port or timeout')
     report = {'schema_version': 1, 'classification': 'algorithm dependency only; no vulnerability determination', 'certificates': [], 'tls': [], 'errors': []}
@@ -148,9 +232,18 @@ def main(argv=None):
             report['errors'].append({'source': str(path), 'error': type(exc).__name__})
     if args.tls_host:
         try:
-            records, handshake, errors = inspect_tls(args.tls_host, args.port, args.tls_version, args.timeout, args.sni)
+            intermediates = []
+            for path in args.intermediate:
+                data = path.read_bytes()
+                blocks = PEM.findall(data)
+                if not blocks or data.count(b'-----BEGIN CERTIFICATE-----') != len(blocks):
+                    raise ValueError('invalid intermediate bundle')
+                intermediates.extend(x509.load_pem_x509_certificate(block) for block in blocks)
+            records, handshake, errors = inspect_tls(args.tls_host, args.port, args.tls_version, args.timeout, args.sni, args.ca_file, intermediates)
             report['certificates'].extend(records)
             report['tls'].append(handshake)
+            if args.require_valid_path and handshake['path_validation']['status'] != 'VALID':
+                errors.append({'source': args.tls_host, 'error': 'required certificate path not validated'})
             report['errors'].extend(errors)
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             report['errors'].append({'source': args.tls_host, 'error': type(exc).__name__})
