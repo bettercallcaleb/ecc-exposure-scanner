@@ -14,4 +14,4 @@ license = {text = "MIT"}
 eccscan = "eccscan:main"
 
 [tool.setuptools]
-py-modules = ["eccscan", "eccshift", "eccdiscover", "eccreport"]
+py-modules = ["eccscan", "eccshift", "eccdiscover", "eccreport", "eccoutput", "eccpolicy", "eccapi"]

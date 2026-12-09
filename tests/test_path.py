@@ -100,8 +100,8 @@ class PathTests(unittest.TestCase):
     def test_exit_code_compatibility(self):
         result = ([], {'path_validation': {'status': 'NOT_VALIDATED'}}, [])
         with patch('eccscan.inspect_tls', return_value=result), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(ci.main(['--tls-host', 'localhost']), 0)
-            self.assertEqual(ci.main(['--tls-host', 'localhost', '--require-valid-path']), 2)
+            self.assertEqual(ci.main(['--stdout','--tls-host', 'localhost']), 0)
+            self.assertEqual(ci.main(['--stdout','--tls-host', 'localhost', '--require-valid-path']), 2)
 
     def test_live_tls12(self):
         self.live_loopback('1.2')

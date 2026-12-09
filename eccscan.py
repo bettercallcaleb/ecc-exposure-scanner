@@ -270,6 +270,10 @@ def inspect_tls(host, port, version, timeout, sni=None, ca_file=None, intermedia
     if version != 'auto':
         args += ['-tls1_2' if version == '1.2' else '-tls1_3']
     result = subprocess.run(args, input=b'', capture_output=True, timeout=timeout, check=False)
+    return analyze_tls_result(result, target, sni or host, version, ca_file, intermediates)
+
+
+def analyze_tls_result(result, target, identity, version, ca_file=None, intermediates=()):
     output = result.stdout.decode('utf-8', 'replace') + '\n' + result.stderr.decode('utf-8', 'replace')
     records, errors = certificates(result.stdout, target, pem_only=True)
     handshake = parse_handshake(output)
@@ -278,7 +282,7 @@ def inspect_tls(host, port, version, timeout, sni=None, ca_file=None, intermedia
         errors.append({'source': target, 'error': 'TLS probe did not complete cleanly'})
     if handshake['established'] and handshake['key_exchange']['ecc'] is None:
         errors.append({'source': target, 'error': 'key exchange family unknown'})
-    validation = verify_path(result.stdout, sni or host, ca_file, intermediates)
+    validation = verify_path(result.stdout, identity, ca_file, intermediates)
     handshake['path_validation'] = validation
     handshake['ecc_exposure'] = observed_exposure(records, handshake, validation)
     if errors and handshake['ecc_exposure'] != 'ECC_DETECTED':
@@ -292,6 +296,8 @@ def main(argv=None):
         import eccreport
         return eccreport.main(argv[1:])
     parser = argparse.ArgumentParser(description='Read-only ECC dependency inventory; not a vulnerability scanner')
+    import eccoutput
+    eccoutput.add_options(parser)
     parser.add_argument('files', nargs='*', type=Path)
     parser.add_argument('--tls-host')
     parser.add_argument('--discover-config', action='append', type=Path, default=[])
@@ -304,7 +310,12 @@ def main(argv=None):
     scope.add_argument('-n', '--namespace', action='append', default=[])
     scope.add_argument('--accessible-namespaces', action='store_true')
     scope.add_argument('--all-namespaces', action='store_true')
+    parser.add_argument('--api-transport', choices=['cli','strict'], default='cli')
+    parser.add_argument('--api-server')
+    parser.add_argument('--api-ca-file', type=Path)
+    parser.add_argument('--api-token-file', type=Path)
     parser.add_argument('--discover-only', action='store_true')
+    parser.add_argument('--probe-scope', choices=['all','frontend','internal'], default='all', help='cluster connection segments to probe; other rows remain planned')
     parser.add_argument('--target', action='append', default=[])
     parser.add_argument('--targets-file', action='append', type=Path, default=[])
     proxy_group = parser.add_mutually_exclusive_group()
@@ -321,16 +332,29 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 120:
         parser.error('invalid port or timeout')
+    api_options=bool(args.api_server or args.api_ca_file or args.api_token_file or args.api_transport!='cli')
+    if api_options and not (args.openshift or args.kubernetes):
+        parser.error('API transport options require cluster mode')
+    if args.api_transport=='strict':
+        if not (args.api_server and args.api_ca_file and args.api_token_file and (args.namespace or args.all_namespaces or args.accessible_namespaces)):
+            parser.error('strict mode requires explicit API origin, CA file, token file and namespace scope')
+        from eccapi import endpoint
+        try:
+            endpoint(args.api_server)
+        except ValueError:
+            parser.error('invalid strict API origin')
+    elif api_options:
+        parser.error('API credentials require --api-transport strict')
     if args.discover_config or args.profile:
-        if args.openshift or args.kubernetes or args.files or args.target or args.targets_file or args.tls_host or args.namespace or args.accessible_namespaces or args.all_namespaces or args.discover_only or args.ca_file or args.intermediate or args.proxy or args.proxy_env or args.direct or args.sni or args.port != 443 or args.require_valid_path or args.tls_version != 'auto':
+        if args.openshift or args.kubernetes or args.files or args.target or args.targets_file or args.tls_host or args.namespace or args.accessible_namespaces or args.all_namespaces or args.discover_only or args.probe_scope != 'all' or args.ca_file or args.intermediate or args.proxy or args.proxy_env or args.direct or args.sni or args.port != 443 or args.require_valid_path or args.tls_version != 'auto':
             parser.error('offline discovery cannot be combined with scan options')
         import eccdiscover
         result = eccdiscover.discover(args.discover_config, args.profile)
         if args.emit_targets:
-            for row in result['candidates']:
-                print(row['target'])
-        else:
-            print(json.dumps(result, indent=2, ensure_ascii=True))
+            if not eccoutput.emit(args, ''.join(row['target']+'\n' for row in result['candidates']), 'txt'):
+                return 2
+        elif not eccoutput.emit(args, result):
+            return 2
         return 2 if result['gaps'] or not result['candidates'] else 0
     if args.emit_targets:
         parser.error('--emit-targets requires offline discovery')
@@ -338,11 +362,18 @@ def main(argv=None):
         if args.files or args.tls_host or args.target or args.targets_file or args.sni or args.port != 443 or args.intermediate:
             parser.error('Cluster mode cannot be combined with explicit targets or intermediate bundles')
         import eccshift
-        result = eccshift.run(args)
-        print(json.dumps(result, indent=2, ensure_ascii=True))
+        from eccapi import local_scan_lock
+        try:
+            with local_scan_lock():
+                result = eccshift.run(args)
+        except OSError:
+            print('eccscan: cluster scan refused or local lock unavailable', file=sys.stderr)
+            return 2
+        if not eccoutput.emit(args, result):
+            return 2
         incomplete = bool(result['gaps']) or any(r['status'] in {'ERROR', 'PARTIAL'} for r in result['connections'])
         return 2 if incomplete else 0
-    if args.namespace or args.accessible_namespaces or args.all_namespaces or args.discover_only:
+    if args.namespace or args.accessible_namespaces or args.all_namespaces or args.discover_only or args.probe_scope != 'all':
         parser.error('Cluster options require --openshift or --kubernetes')
     has_targets = bool(args.target or args.targets_file)
     if args.tls_host and has_targets:
@@ -364,18 +395,6 @@ def main(argv=None):
         except OSError as exc:
             report['errors'].append({'source': str(path), 'error': type(exc).__name__})
     if args.tls_host or has_targets:
-        try:
-            intermediates = []
-            for path in args.intermediate:
-                data = path.read_bytes()
-                blocks = PEM.findall(data)
-                if not blocks or data.count(b'-----BEGIN CERTIFICATE-----') != len(blocks):
-                    raise ValueError('invalid intermediate bundle')
-                intermediates.extend(x509.load_pem_x509_certificate(block) for block in blocks)
-        except (OSError, ValueError) as exc:
-            report['errors'].append({'source': 'intermediate_bundle', 'error': type(exc).__name__})
-            print(json.dumps(report, indent=2, ensure_ascii=True))
-            return 2
         targets = [(None, raw) for raw in args.target]
         for file in args.targets_file:
             try:
@@ -387,6 +406,19 @@ def main(argv=None):
                 report['errors'].append({'source': 'targets_file', 'error': type(exc).__name__})
         if args.tls_host:
             targets = [('legacy', args.tls_host)]
+        try:
+            intermediates = []
+            for path in args.intermediate:
+                data = path.read_bytes()
+                blocks = PEM.findall(data)
+                if not blocks or data.count(b'-----BEGIN CERTIFICATE-----') != len(blocks):
+                    raise ValueError('invalid intermediate bundle')
+                intermediates.extend(x509.load_pem_x509_certificate(block) for block in blocks)
+        except (OSError, ValueError) as exc:
+            report['errors'].append({'source': 'intermediate_bundle', 'error': type(exc).__name__})
+            report['target_results'] = [{'target_id': i, 'status': 'ERROR', 'ecc_exposure': 'UNKNOWN', 'error': 'PREFLIGHT_FAILED'} for i, _ in enumerate(targets, 1)]
+            eccoutput.emit(args, report)
+            return 2
         seen = {}
         report['target_results'] = []
         for index, (mode, raw) in enumerate(targets, 1):
@@ -426,7 +458,8 @@ def main(argv=None):
                 report['errors'].append({'source': source, 'error': type(exc).__name__})
         if not targets:
             report['errors'].append({'source': 'targets', 'error': 'empty target list'})
-    print(json.dumps(report, indent=2, ensure_ascii=True))
+    if not eccoutput.emit(args, report):
+        return 2
     return 2 if report['errors'] else 0
 
 

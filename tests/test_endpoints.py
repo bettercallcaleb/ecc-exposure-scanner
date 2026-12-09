@@ -19,7 +19,7 @@ import test_path as fixtures
 class EndpointTests(unittest.TestCase):
     def run_cli(self, args):
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            code = ci.main(args)
+            code = ci.main(['--stdout', *args])
         return code, json.loads(out.getvalue())
 
     def test_target_parse(self):

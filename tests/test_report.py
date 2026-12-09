@@ -13,12 +13,12 @@ import eccreport
 def sample():
     row = {'target_id': 1, 'host': 'app.test', 'port': 443, 'identity': 'app.test', 'scheme': 'https',
            'proxy': None, 'proxy_mode': 'direct', 'status': 'OBSERVED', 'ecc_exposure': 'ECC_DETECTED'}
-    hs = {'target_id': 1, 'established': True, 'requested_version': '1.3', 'protocol': 'TLSv1.3',
+    hs = {'target_id': 1, 'established': True, 'requested_version': '1.3', 'protocol': 'TLSv1.3', 'cipher': 'TLS_AES_256_GCM_SHA384',
           'key_exchange': {'name': 'X25519'}, 'path_validation': {'status': 'VALID', 'trust_store_id': 'store',
-          'validated_chain': [{'sha256': 'leaf'}, {'sha256': 'root'}]}}
+          'validated_chain': [{'sha256': 'a'*64}, {'sha256': 'b'*64}]}}
     return {'schema_version': 1, 'target_results': [row, {**row, 'target_id': 2, 'status': 'DUPLICATE', 'duplicate_of': 1},
               {'target_id': 3, 'host': 'bad.test', 'port': 443, 'identity': 'bad.test', 'status': 'ERROR', 'ecc_exposure': 'UNKNOWN'}],
-            'tls': [hs], 'certificates': [{'target_id': 1, 'sha256': 'leaf'}], 'errors': [{'error': 'TimeoutExpired'}]}
+            'tls': [hs], 'certificates': [{'target_id': 1, 'sha256': 'a'*64}], 'errors': [{'error': 'TimeoutExpired'}]}
 
 
 class ReportTests(unittest.TestCase):
@@ -50,7 +50,7 @@ class ReportTests(unittest.TestCase):
 
     def test_cluster_partial_and_planned(self):
         data = {'schema_version': 1, 'platform': 'openshift', 'connections': [
-            {'namespace':'dev', 'segment':'reencrypt_backend', 'status':'PARTIAL','ecc_exposure':'ECC_DETECTED'},
+            {'namespace':'dev', 'segment':'reencrypt_backend', 'status':'PARTIAL','ecc_exposure':'ECC_DETECTED', 'certificates':[{'sha256':'a'*64,'public_key':{'ecc':True},'signature':{'ecc':False}}]},
             {'namespace':'dev', 'status':'PLANNED','ecc_exposure':'UNKNOWN'}], 'gaps':[{'reason':'ACCESS_DENIED'}]}
         rows, source = eccreport.ingest('runner', data, 'digest')
         s = eccreport.summary(rows, [source])
@@ -70,7 +70,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(eccreport.compare(rows[:1], [rows[0], rows[0]])[0]['status'], 'AMBIGUOUS')
 
     def test_legacy_no_coverage(self):
-        rows, source = eccreport.ingest('dev', {'schema_version':1,'tls':[],'certificates':[{'sha256':'abc'}]}, 'digest')
+        rows, source = eccreport.ingest('dev', {'schema_version':1,'tls':[],'certificates':[{'sha256':'c'*64}]}, 'digest')
         self.assertIsNone(eccreport.summary(rows,[source])['observation_coverage_percent'])
         self.assertEqual(source['gap_count'],1)
 
@@ -87,7 +87,7 @@ class ReportTests(unittest.TestCase):
             p=Path(tmp)/'data.json'
             p.write_text(json.dumps(sample()))
             with patch('subprocess.run') as network, contextlib.redirect_stdout(io.StringIO()) as out:
-                code=eccscan.main(['report','--input','dev='+str(p)])
+                code=eccscan.main(['report','--stdout','--input','dev='+str(p)])
             network.assert_not_called()
             r=json.loads(out.getvalue())
             self.assertEqual(code,0)

@@ -41,6 +41,10 @@ def api(data, denied=()):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def run(self, result=None):
+        with patch('eccshift.sleep'):
+            return super().run(result)
+
     def sample(self):
         return {'routes.route.openshift.io': [route('edge1', 'edge'), route('edge2', 'edge'), route('pass', 'passthrough'), route('re', 'reencrypt', alternate=True)],
                 'endpointslices.discovery.k8s.io': [slice_('app', ['10.0.0.1', '10.0.0.2']), slice_('canary', ['10.0.0.3'])]}
@@ -90,7 +94,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_discovery_only_no_probe(self):
         with patch('eccshift.get', side_effect=api(self.sample())), patch('eccscan.inspect_tls') as probe, contextlib.redirect_stdout(io.StringIO()) as out:
-            code = eccscan.main(['--openshift', '-n', 'dev', '--discover-only'])
+            code = eccscan.main(['--stdout','--openshift', '-n', 'dev', '--discover-only'])
         probe.assert_not_called()
         result = json.loads(out.getvalue())
         self.assertEqual(code, 0)
@@ -146,6 +150,35 @@ class DiscoveryTests(unittest.TestCase):
             result, _ = eccshift.discover(oc='kubectl', kubernetes=True, accessible=True)
         self.assertFalse(result['namespaces'])
         self.assertTrue(any(g['reason'] == 'PROJECT_ENUMERATION_ACCESS_DENIED' for g in result['gaps']))
+
+    def test_pending_endpointslice_null_ports(self):
+        pending = slice_('app', [])
+        pending['ports'] = None
+        data = {'routes.route.openshift.io': [route('pending', 'passthrough')], 'endpointslices.discovery.k8s.io': [pending]}
+        with patch('eccshift.get', side_effect=api(data)):
+            result, _ = eccshift.discover(namespaces=['dev'])
+        self.assertEqual(len(result['connections']), 1)
+        self.assertTrue(any(g['reason'] == 'BACKEND_ENDPOINTS_UNAVAILABLE' for g in result['gaps']))
+
+    def test_probe_scope_retains_skipped_rows(self):
+        import copy
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        data = {'connections': [
+            {'id':1,'segment':'frontend','host':'route.example.test','identity':'route.example.test','port':443,'status':'PLANNED','ecc_exposure':'UNKNOWN'},
+            {'id':2,'segment':'service_backend','host':'10.0.0.2','identity':'app.dev.svc','port':8443,'status':'PLANNED','ecc_exposure':'UNKNOWN'}],
+            'gaps':[]}
+        hs = {'ecc_exposure':'ECC_DETECTED','path_validation':{'status':'VALID'}}
+        for scope, expected in [('frontend',1),('internal',2)]:
+            args = SimpleNamespace(namespace=['dev'],accessible_namespaces=False,all_namespaces=False,timeout=3,discover_only=False,probe_scope=scope,direct=True,proxy=None,ca_file=None,tls_version='auto',require_valid_path=False)
+            with patch('eccshift.discover',return_value=(copy.deepcopy(data),{})),patch('eccscan.inspect_tls',return_value=([],hs,[])) as probe:
+                report = eccshift.run(args)
+            self.assertEqual(probe.call_count,1)
+            self.assertEqual(report['connections'][expected-1]['status'],'OBSERVED')
+            skipped = report['connections'][2-expected]
+            self.assertEqual(skipped['status'],'PLANNED')
+            self.assertEqual(skipped['ecc_exposure'],'UNKNOWN')
+            self.assertEqual(report['gaps'][0]['reason'],'OUTSIDE_SELECTED_PROBE_SCOPE')
 
     def test_no_oc_mutation_or_raw_error_output(self):
         response = SimpleNamespace(returncode=1, stdout=b'', stderr=b'Forbidden PRIVATE_KEY_SENTINEL')

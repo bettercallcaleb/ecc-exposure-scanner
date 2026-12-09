@@ -88,7 +88,7 @@ class InventoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch('eccscan.subprocess.run') as run, contextlib.redirect_stdout(io.StringIO()) as output:
             path = Path(tmp) / 'cert.pem'
             path.write_bytes(cert(self.ec, self.rsa).public_bytes(serialization.Encoding.PEM))
-            self.assertEqual(ci.main([str(path), str(Path(tmp) / 'missing')]), 2)
+            self.assertEqual(ci.main(['--stdout', str(path), str(Path(tmp) / 'missing')]), 2)
             run.assert_not_called()
             report = json.loads(output.getvalue())
             self.assertEqual(len(report['certificates']), 1)

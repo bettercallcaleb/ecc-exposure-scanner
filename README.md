@@ -23,9 +23,9 @@ eccscan --help
 ## Usage
 
 ```sh
-eccscan leaf.pem chain.pem root.der > inventory.json
-eccscan --tls-host localhost --port 8443 --tls-version 1.3 > tls.json
-eccscan --tls-host localhost --port 8443 --tls-version 1.2 > tls12.json
+eccscan leaf.pem chain.pem root.der --output ~/eccscan-private/inventory.json
+eccscan --tls-host localhost --port 8443 --tls-version 1.3 --output ~/eccscan-private/tls.json
+eccscan --tls-host localhost --port 8443 --tls-version 1.2 --output ~/eccscan-private/tls12.json
 ```
 
 Only connect to systems you own or are authorized to inventory. File-only mode makes no network requests. TLS mode makes one ordinary TLS connection per unique explicit target per invocation; no network discovery, brute force, private-key extraction or protocol downgrade attacks. Use separate invocations for distinct TLS versions. Batch targets are processed sequentially.
@@ -80,7 +80,7 @@ Native mode uses the current kubeconfig namespace (default when unset), skips Op
 
 Review discovery-only output before probing. Only scan endpoints you are authorized to access. Project listing is best-effort, not proof that all projects with partial RBAC permissions are visible. Full-cluster mode requires the corresponding list permissions; denied APIs are recorded as gaps. The discovery report is separate from the endpoint batch schema.
 
-Admitted edge routes are scanned individually: shared ingress certificate and policy equivalence cannot yet be proven, so no cross-host deduplication is performed. Passthrough and re-encrypt routes enumerate the frontend and matching Pod-referenced EndpointSlice or Endpoints entries, including alternate services and not-ready endpoints. Ambiguous ports, external/non-Pod backends and multiple routers are recorded as gaps. A Pod targetRef is inventory evidence, not a network identity guarantee.
+Admitted edge routes are scanned individually: shared ingress certificate and policy equivalence cannot yet be proven, so no cross-host deduplication is performed. Passthrough and re-encrypt routes enumerate the frontend and matching Pod-referenced EndpointSlice or Endpoints entries, including positive-weight alternate services and not-ready endpoints. Weight-zero Route backends are excluded from Route backend probes and recorded as explicit gaps; independent Service discovery may still include the same Service. Route backend rows retain the effective weight. Ambiguous ports, external/non-Pod backends and multiple routers are recorded as gaps. A Pod targetRef is inventory evidence, not a network identity guarantee.
 
 Re-encrypt backend probes use a service DNS identity as an assessment hypothesis and sanitized public destination CA certificates when configured. They do not reproduce router SNI, TLS policy or trust configuration. Consequently backend observations remain PARTIAL, and a negative ECC result is UNKNOWN for that connection. Raw Route objects may contain private keys in process memory when using oc get; raw API output is never serialized, cached or logged by this tool. Environments prohibiting even transient access to these fields should not run Route discovery.
 
@@ -91,10 +91,10 @@ The scanner respects environment proxy configuration unless explicitly configure
 ## Enterprise offline discovery
 
 ```sh
-eccscan --discover-config Jenkinsfile --discover-config settings.xml --discover-config .git/config > candidates.json
-eccscan --profile github-copilot > copilot-candidates.json
-eccscan --discover-config settings.xml --emit-targets > endpoints.txt
-eccscan --targets-file endpoints.txt --ca-file corporate-ca.pem
+eccscan --discover-config Jenkinsfile --discover-config settings.xml --discover-config .git/config --output ~/eccscan-private/candidates.json
+eccscan --profile github-copilot --output ~/eccscan-private/copilot-candidates.json
+eccscan --discover-config settings.xml --emit-targets --output ~/eccscan-private/endpoints.txt
+eccscan --targets-file ~/eccscan-private/endpoints.txt --ca-file corporate-ca.pem
 ```
 
 Review candidate reports and target lists before scanning. Discovery never connects to endpoints, executes configuration, resolves variables, follows redirects or recursively traverses directories. Supply explicitly approved regular UTF-8 files (up to 2 MiB each): Jenkinsfile, Maven, Gradle, npm, pip, Git config and common configuration formats. Extraction is lexical, not a full parser; URLs in examples or comments may be candidates and nonliteral URLs may be missed. The report contains normalized scheme/host/port, source indices and line numbers, not userinfo, URL paths, queries, fragments, raw configuration or source paths. Endpoint hostnames themselves may be sensitive inventory data.
@@ -105,16 +105,31 @@ The github-copilot profile is a dated, offline seed list of concrete hosts from 
 
 Java JKS/PKCS12 truststore parsing and authenticated proxies remain unsupported. Use an approved public PEM CA export for --ca-file.
 
+## Local-only result storage
+
+All reports, discovery candidates and exports are saved locally by default, under ~/.eccscan-results in unique files. The default directory must be owned by the invoking user and have mode 0700; output files are created with mode 0600, atomically published without replacing existing files, and never automatically uploaded. No report data is printed on stdout unless explicitly requested using --stdout. The CLI rejects unsafe output directories and existing destinations instead of falling back to stdout. Protected persistence currently requires a POSIX filesystem with the relevant file descriptor, hard-link and synchronization semantics. Windows support for secure default persistence is not yet implemented.
+
+To choose a destination, first create an owner-only directory:
+
+```sh
+mkdir -m 700 ~/eccscan-private
+eccscan --discover-config settings.xml --output ~/eccscan-private/candidates.json
+eccscan --discover-config settings.xml --emit-targets --output ~/eccscan-private/endpoints.txt
+eccscan --targets-file ~/eccscan-private/endpoints.txt --output ~/eccscan-private/scan.json
+```
+
+Select a genuinely local, non-synchronized filesystem; the scanner cannot enforce host/cloud backup or filesystem policies. Explicit --stdout is intended only for approved workflows and may expose data to CI logs or shell redirection. The scanner does not send reports, telemetry, crash reports or LLM requests. Authorized TLS probes and cluster API discovery necessarily communicate with their targets. Cluster probes refuse inherited non-bypassed proxy settings unless --proxy-env or --proxy is explicitly supplied, instead of silently falling back to a direct connection.
+
 ## Offline reporting and comparison
 
 ```sh
-eccscan report --input developer=dev.json --input runner=runner.json > aggregate.json
-eccscan report --input developer=dev.json --input runner=runner.json --format html > exposure.html
-eccscan report --input developer=dev.json --format csv > connections.csv
-eccscan report --input developer=current.json --baseline developer=baseline.json > changes.json
+eccscan report --input developer=dev.json --input runner=runner.json --output ~/eccscan-private/aggregate.json
+eccscan report --input developer=dev.json --input runner=runner.json --format html --output ~/eccscan-private/exposure.html
+eccscan report --input developer=dev.json --format csv --output ~/eccscan-private/connections.csv
+eccscan report --input developer=current.json --baseline developer=baseline.json --output ~/eccscan-private/changes.json
 ```
 
-Supply one original JSON inventory per unique observation-point label. Labels are operator-provided; use different labels for different clusters, network paths or collection contexts. Input files are read only, up to 64 MiB each. SHA-256 identifies source bytes for provenance, not authenticity. Keep original JSON files for full certificate evidence and diagnostics. The aggregate retains certificate fingerprints, selected handshake and trust metadata, per-source gap counts and reasons, and normalized observations. No network requests or telemetry.
+Supply one original JSON inventory per unique observation-point label. Labels are operator-provided; use different labels for different clusters, network paths or collection contexts. Input files are read only, up to 64 MiB each. SHA-256 identifies source bytes for provenance, not authenticity. Keep original JSON files for full certificate evidence and diagnostics. The aggregate retains certificate fingerprints, selected handshake and trust metadata, backend readiness and Route weight where available, per-source gap counts and reasons, and normalized observations. Declared exposure unsupported by the structured certificate or handshake evidence is downgraded to UNKNOWN with an explicit gap; input digests do not authenticate evidence. No network requests or telemetry.
 
 Observation coverage means observed, established connections with a validated path and recorded fingerprints divided by listed nonduplicate connection rows. Failed, partial, invalid and planned rows remain in the denominator; validated duplicate references are counted separately. Inaccessible or undiscovered resources are reported as gaps rather than invented endpoint counts. A missing denominator is null, not 100 percent. This metric is not enterprise-wide coverage, algorithm completeness or a security verdict. Static discovery candidates are planned, not observed. Legacy and certificate-only inputs without per-target evidence are retained as provenance and a coverage gap, not treated as connection inventories.
 
@@ -139,3 +154,59 @@ python -m unittest discover -s tests -v
 ```
 
 License: MIT.
+
+
+### Network observation scope
+
+Use `--probe-scope frontend` on a developer workstation when Pod IPs and service DNS are not reachable. Use `--probe-scope internal` from an approved existing in-cluster runner with the scanner, OpenSSL, appropriate trust bundles, and authorized CLI access. Frontend scope also includes externally exposed load balancer connections; internal scope includes service and Pod backend connections. Default remains all. Out-of-scope rows remain PLANNED/UNKNOWN with explicit coverage gaps and are not silently removed from the denominator. The scanner does not create a runner, execute in other Pods, or open tunnels automatically.
+
+```sh
+eccscan --openshift -n my-project --probe-scope frontend --direct
+eccscan --openshift -n my-project --probe-scope internal --direct
+```
+
+Use distinct observation-point labels for aggregation. A successful TLS handshake does not prove hostname or CA trust. Direct backend observation does not establish the router's actual re-encrypt trust policy.
+
+## Control-plane protection (cluster mode)
+
+Cluster discovery executes one CLI command at a time, with a minimum one-second interval between command starts, list pagination of 100 items, a maximum of 100 commands and a five-minute discovery budget. Per-command timeout is capped by the remaining budget. API rate-limit indications, timeouts, other API failures and invalid responses stop further discovery and prevent active TLS probes in that run; there are no scanner-level automatic retries. Permission denials and absent resource types are recorded separately. List pagination, discovery requests and retries inside oc/kubectl are controlled by those clients, not by the scanner's command limiter; this is not a strict HTTP request-per-second guarantee. Current-project lookup counts as one command. Budgets are checked at command boundaries, not a hard wall-clock cap for local processing.
+
+Cluster TLS probes are also sequential, with a minimum 0.5-second start interval, up to 500 probe commands and a ten-minute command-start budget. Three consecutive transport/handshake failures stop further probes. Certificate trust exceptions alone are not transport failures. Partial results remain available with explicit guard stop reasons and exit 2 when gaps or incomplete rows exist. No automatic restart. These limits are per scanner process, not a distributed concurrency quota. Use approved scopes, avoid overlapping runs, and coordinate large-cluster inventory with the platform owner. No direct etcd access. Explicit non-cluster endpoint batch mode retains its prior behavior.
+
+### Strict API transport (preview)
+
+Use explicit HTTPS API origin, CA bundle, bearer-token file, and namespace scope. No kubeconfig credential extraction, implicit proxy, redirects, or CLI fallback. The token file is re-read for every request; use an approved, short-lived, namespace-scoped read-only Service Account credential. The API CA is distinct from the TLS endpoint assessment CA.
+
+```sh
+eccscan --openshift -n my-project --discover-only --api-transport strict \
+  --api-server https://api.example.com:6443 \
+  --api-ca-file /approved/api-ca.pem \
+  --api-token-file /approved/token
+```
+
+Strict mode sends one HTTPS GET at a time, waits at least one second after the preceding request worker finishes, and applies a 100-request / 300-second discovery budget, page size 100, 4 MiB response limit and total inventory limits of 10,000 objects / 64 MiB. The isolated request worker has a subprocess timeout, including response streaming, bounded by remaining budget. Process creation and local CPU processing are not hard real-time bounded. An HTTP 429, authentication failure, expired/inconsistent snapshot, repeated token, invalid response or transport failure stops discovery without retry and suppresses active TLS probing. Numeric Retry-After is recorded, not used to restart. Incomplete resource lists are discarded, with gaps retained. Gateway discovery uses the v1 API; unsupported versions are not auto-negotiated.
+
+Existing default CLI compatibility mode still limits commands, not individual underlying HTTP requests. Strict mode must be selected explicitly; it supports bearer authentication, not arbitrary kubeconfig exec plugins, client-certificate credentials or API proxies. Cluster scans also use a nonblocking owner-only per-user local filesystem lock. It does not coordinate different users, hosts, containers or filesystems. Coordinate broader deployment with platform administrators; no cluster-wide capacity guarantee is implied. All scan data and credentials remain local except authorized API/TLS communications.
+
+### Preview remediation policy
+
+The repository includes `risk-policy.json`, a dated, editable preview policy for
+offline decision support. It is not an enterprise-approved policy or a
+vulnerability database.
+
+```sh
+eccscan --target https://example.com:443 --direct --output "$HOME/.eccscan-results/example.json"
+eccscan report --input "public=$HOME/.eccscan-results/example.json" \
+  --policy risk-policy.json --format html
+```
+
+Create the owner-only output directory first with `mkdir -m 700 -p ~/.eccscan-results`.
+Use a new report filename for each scan. Reports are written locally by default.
+P1 is a conditional browser-policy applicability check, not proof of a confirmed
+vulnerability or outage. Review actual client trust chains and vendor guidance
+before remediation. Certificate trust exceptions and discovery gaps remain separate.
+The policy matches supported algorithm names and usage roles; newly introduced
+algorithm identifiers may require a scanner update.
+
+This branch is a release candidate for review, not a final release or a
+production-capacity certification.

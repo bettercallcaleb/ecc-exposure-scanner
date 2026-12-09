@@ -72,12 +72,12 @@ url = "ssh://git@github.test/repo"
 
     def test_cli_offline_and_explicit_scan_separation(self):
         with patch('eccscan.inspect_tls') as probe, contextlib.redirect_stdout(io.StringIO()) as out:
-            code=eccscan.main(['--profile','github-copilot','--emit-targets'])
+            code=eccscan.main(['--stdout','--profile','github-copilot','--emit-targets'])
         probe.assert_not_called()
         self.assertEqual(code,2)
         self.assertEqual(len(out.getvalue().splitlines()),10)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            eccscan.main(['--profile','github-copilot','--target','https://example.test'])
+            eccscan.main(['--stdout','--profile','github-copilot','--target','https://example.test'])
 
 
 if __name__ == '__main__':
