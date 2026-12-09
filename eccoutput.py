@@ -9,6 +9,30 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+VERSION = '0.6.0rc2'
+PROVENANCE_FIELDS = ('generated_at_utc','tool_version','python_version','cryptography_version','python_openssl_version','openssl_cli_version')
+
+def provenance(data):
+    import ssl
+    import cryptography
+    import subprocess
+    tls = data.get('tls') or any(isinstance(r,dict) and r.get('tls') for r in data.get('connections',[]))
+    cli=None
+    if tls:
+        try:
+            with subprocess.Popen(['openssl','version'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as process:
+                try:
+                    raw,_=process.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+                    raw=b''
+                if process.returncode==0 and len(raw)<=1024:
+                    cli=raw.decode('ascii','replace').strip()
+        except OSError:
+            pass
+    return {'generated_at_utc':datetime.now(timezone.utc).isoformat(),'tool_version':VERSION,'python_version':sys.version.split()[0],'cryptography_version':cryptography.__version__,'python_openssl_version':ssl.OPENSSL_VERSION,'openssl_cli_version':cli}
+
 def add_options(parser):
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--output', type=Path, help='write to a new file in an owner-only directory')
@@ -53,6 +77,8 @@ def save(text, output=None, suffix='json'):
 
 
 def emit(args, data, suffix='json'):
+    if suffix=='json' and isinstance(data,dict) and 'provenance' not in data:
+        data={**data,'provenance':provenance(data)}
     text = json.dumps(data, indent=2, ensure_ascii=True) + '\n' if suffix == 'json' else data
     if args.stdout:
         sys.stdout.write(text)

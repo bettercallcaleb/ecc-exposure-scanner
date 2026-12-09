@@ -83,6 +83,27 @@ def group_info(raw):
     return {'name': name, 'ecc': ecc}
 
 
+STATIC_RSA_CIPHERS = {
+    'AES128-SHA', 'AES256-SHA', 'AES128-SHA256', 'AES256-SHA256',
+    'AES128-GCM-SHA256', 'AES256-GCM-SHA384', 'AES128-CCM', 'AES256-CCM',
+    'AES128-CCM8', 'AES256-CCM8', 'CAMELLIA128-SHA', 'CAMELLIA256-SHA',
+    'CAMELLIA128-SHA256', 'CAMELLIA256-SHA256', 'ARIA128-GCM-SHA256',
+    'ARIA256-GCM-SHA384', 'NULL-SHA', 'NULL-SHA256', 'NULL-MD5',
+}
+
+def static_rsa(protocol, cipher):
+    return protocol in {'TLSv1','TLSv1.1','TLSv1.2'} and cipher in STATIC_RSA_CIPHERS
+
+def peer_signature_ecc(handshake):
+    peer=(handshake.get('peer_signature_type') or '').lower()
+    if any(x in peer for x in ('ecdsa','ed25519','ed448')):
+        return True
+    if peer in {'rsa','rsa-pss','dsa'} or re.fullmatch(r'rsa_(?:pss_(?:rsae|pss)|pkcs1)_sha(?:1|256|384|512)',peer):
+        return False
+    if not peer and (handshake.get('key_exchange') or {}).get('name')=='RSA_STATIC' and static_rsa(handshake.get('protocol'),handshake.get('cipher')):
+        return False
+    return None
+
 def parse_handshake(output):
     def field(pattern):
         match = re.search(pattern, output, re.MULTILINE | re.IGNORECASE)
@@ -92,7 +113,8 @@ def parse_handshake(output):
     cipher = field(r'^New,\s*TLSv[\d.]+,\s*Cipher is\s*([^\r\n]+)') or field(r'^\s*Cipher\s*:\s*([^\r\n]+)')
     verify = field(r'^\s*Verify return code:\s*([^\r\n]+)')
     established = bool(protocol and cipher and cipher not in {'(NONE)', '0000', 'NONE'})
-    return {'established': established, 'protocol': protocol, 'cipher': cipher, 'key_exchange': group_info(group) if established else group_info(None), 'peer_signature_type': field(r'^\s*Peer signature type:\s*([^\r\n]+)'), 'verify_return_code': verify}
+    kex={'name':'RSA_STATIC','ecc':False,'basis':'negotiated_cipher'} if established and not group and static_rsa(protocol,cipher) else group_info(group) if established else group_info(None)
+    return {'established': established, 'protocol': protocol, 'cipher': cipher, 'key_exchange': kex, 'peer_signature_type': field(r'^\s*Peer signature type:\s*([^\r\n]+)'), 'verify_return_code': verify}
 
 
 def load_trust(ca_file=None):
@@ -154,8 +176,7 @@ def observed_exposure(records, handshake, validation):
         if item['signature_used_in_path']:
             values.append(item['signature']['ecc'])
     values.append(handshake['key_exchange']['ecc'])
-    peer = (handshake.get('peer_signature_type') or '').lower()
-    values.append(True if any(x in peer for x in ('ecdsa', 'ed25519', 'ed448')) else False if peer in {'rsa', 'rsa-pss', 'dsa'} else None)
+    values.append(peer_signature_ecc(handshake))
     if True in values:
         return 'ECC_DETECTED'
     if validation['status'] != 'VALID' or not handshake['established'] or None in values:
@@ -164,7 +185,7 @@ def observed_exposure(records, handshake, validation):
 
 
 TARGET_SCHEMES = {
-    'https': (443, None), 'tls': (443, None), 'ldaps': (636, None),
+    'https': (443, None), 'wss': (443, None), 'tls': (443, None), 'ldaps': (636, None),
     'smtps': (465, None), 'amqps': (5671, None), 'imaps': (993, None),
     'pop3s': (995, None), 'smtp': (587, 'smtp'), 'ldap': (389, 'ldap'),
     'imap': (143, 'imap'), 'pop3': (110, 'pop3'),

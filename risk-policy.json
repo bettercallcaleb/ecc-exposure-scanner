@@ -1,6 +1,6 @@
 {
-  "version": "0.1-preview",
-  "as_of": "2026-12-08",
+  "version": "0.2-preview",
+  "as_of": "2026-12-09",
   "status": "PREVIEW_NOT_ENTERPRISE_APPROVED",
   "rules": [
     {
@@ -19,7 +19,8 @@
         "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/"
       ],
       "deadline": "2027-03-15",
-      "condition": "Affected browser trust policy and actual client-selected certificate chain must be confirmed."
+      "condition": "Affected browser trust policy and actual client-selected certificate chain must be confirmed.",
+      "basis_type": "external_guidance"
     },
     {
       "id": "P256-SERVER",
@@ -38,7 +39,8 @@
         "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/"
       ],
       "deadline": null,
-      "condition": null
+      "condition": null,
+      "basis_type": "external_guidance"
     },
     {
       "id": "P256-KEX",
@@ -50,14 +52,15 @@
       ],
       "priority": "P2",
       "action": "Assess migration to supported hybrid post-quantum key agreement.",
-      "basis": "Precautionary preview priority; no public confirmation this group is broken.",
-      "sources": [
-        "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
-        "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/",
-        "https://openai.com/index/joint-statement-recent-advances-cryptography/"
-      ],
+      "basis": "Internal precautionary priority; no public finding names this algorithm or substantiates its priority.",
+      "sources": [],
       "deadline": null,
-      "condition": null
+      "condition": null,
+      "basis_type": "internal_assumption",
+      "context_sources": [
+        "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
+        "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/"
+      ]
     },
     {
       "id": "X25519-KEX",
@@ -69,14 +72,15 @@
       ],
       "priority": "P2",
       "action": "Assess enabling supported hybrid post-quantum key agreement.",
-      "basis": "Vendor hybrid recommendation; no confirmed X25519 break.",
-      "sources": [
-        "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
-        "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/",
-        "https://openai.com/index/joint-statement-recent-advances-cryptography/"
-      ],
+      "basis": "Internal precautionary priority; no public finding names this algorithm or substantiates its priority.",
+      "sources": [],
       "deadline": null,
-      "condition": null
+      "condition": null,
+      "basis_type": "internal_assumption",
+      "context_sources": [
+        "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
+        "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/"
+      ]
     },
     {
       "id": "ED25519",
@@ -91,12 +95,11 @@
       ],
       "priority": "P2",
       "action": "Review authentication migration plan.",
-      "basis": "Internal precautionary priority, not a vendor cutoff or confirmed break.",
-      "sources": [
-        "https://openai.com/index/joint-statement-recent-advances-cryptography/"
-      ],
+      "basis": "Internal precautionary priority; no public finding names this algorithm or substantiates its priority.",
+      "sources": [],
       "deadline": null,
-      "condition": null
+      "condition": null,
+      "basis_type": "internal_assumption"
     },
     {
       "id": "K1",
@@ -111,12 +114,11 @@
       ],
       "priority": "P2",
       "action": "Review affected authentication or key exchange and migration options.",
-      "basis": "Internal precautionary priority, not a confirmed break.",
-      "sources": [
-        "https://openai.com/index/joint-statement-recent-advances-cryptography/"
-      ],
+      "basis": "Internal precautionary priority; no public finding names this algorithm or substantiates its priority.",
+      "sources": [],
       "deadline": null,
-      "condition": null
+      "condition": null,
+      "basis_type": "internal_assumption"
     },
     {
       "id": "LARGER-ECC",
@@ -135,12 +137,11 @@
       ],
       "priority": "P3",
       "action": "Monitor and include in longer-term migration planning.",
-      "basis": "Preview prioritization only; no claim these algorithms are immune.",
-      "sources": [
-        "https://openai.com/index/joint-statement-recent-advances-cryptography/"
-      ],
+      "basis": "Internal precautionary priority; no public finding names this algorithm or substantiates its priority.",
+      "sources": [],
       "deadline": null,
-      "condition": null
+      "condition": null,
+      "basis_type": "internal_assumption"
     },
     {
       "id": "HYBRID",
@@ -158,7 +159,8 @@
         "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/"
       ],
       "deadline": null,
-      "condition": null
+      "condition": null,
+      "basis_type": "external_guidance"
     },
     {
       "id": "PQC",
@@ -185,7 +187,8 @@
         "https://openai.com/index/joint-statement-recent-advances-cryptography/"
       ],
       "deadline": null,
-      "condition": null
+      "condition": null,
+      "basis_type": "external_guidance"
     }
   ]
 }

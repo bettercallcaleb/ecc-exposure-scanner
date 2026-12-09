@@ -42,7 +42,7 @@ def load(path):
             raise ValueError('invalid rule identifier or priority')
         ids.add(rule['id'])
         for field in ('algorithms','uses','sources'):
-            if not isinstance(rule.get(field),list) or not rule[field] or not all(isinstance(x,str) and x for x in rule[field]):
+            if not isinstance(rule.get(field),list) or (not rule[field] and not (field=='sources' and rule.get('basis_type')=='internal_assumption')) or not all(isinstance(x,str) and x for x in rule[field]):
                 raise ValueError('invalid rule list')
         if not set(rule['uses'])<=USES or not all(algorithm(a)==a for a in rule['algorithms']):
             raise ValueError('invalid rule selector')
@@ -99,9 +99,13 @@ def assess(row, handshake, certs, policy):
                 unknown.add(('certificate_signature','unmapped_'+origin))
     if handshake.get('established') is True and handshake.get('protocol') and handshake.get('cipher'):
         group=handshake.get('key_exchange') or {}
-        add(group.get('name'),'key_exchange','negotiated',group.get('ecc') is True)
+        from eccscan import static_rsa
+        rsa_static=group.get('name')=='RSA_STATIC' and group.get('ecc') is False and static_rsa(handshake.get('protocol'),handshake.get('cipher'))
+        if not rsa_static:
+            add(group.get('name'),'key_exchange','negotiated',group.get('ecc') is True)
         sig=handshake.get('peer_signature_type')
-        add(sig,'peer_signature','negotiated',isinstance(sig,str) and sig.lower().startswith(('ecdsa','ed25519','ed448')))
+        if sig or not rsa_static:
+            add(sig,'peer_signature','negotiated',isinstance(sig,str) and sig.lower().startswith(('ecdsa','ed25519','ed448')))
     else:
         unknown.add(('handshake','incomplete'))
     matches=[]
@@ -115,4 +119,6 @@ def assess(row, handshake, certs, policy):
     if row.get('exposure')=='ECC_DETECTED' and not any(not m['algorithm'].startswith(('ML-KEM-','ML-DSA-','SLH-DSA')) for m in matches):
         unknown.add(('ecc_exposure','unmapped_positive'))
     decision='P1_CONDITIONAL' if highest=='P1' else highest if highest and highest!='P4' else 'P4' if highest=='P4' and not unknown and row.get('exposure')!='UNKNOWN' and row.get('established') is True and row.get('trust')=='VALID' else 'UNASSESSED'
+    if not matches and not unknown and row.get('exposure')=='NO_ECC_DETECTED_IN_OBSERVED_SCOPE' and row.get('established') is True and row.get('trust')=='VALID':
+        decision='NO_ECC_RULE'
     return {'decision':decision,'matches':matches,'unmapped_evidence':[{'use':u,'evidence':e} for u,e in sorted(unknown)]}

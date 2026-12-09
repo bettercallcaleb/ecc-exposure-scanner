@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ecc-exposure-scanner"
-version = "0.6.0"
+version = "0.6.0rc2"
 description = "ECC exposure scanner for X.509 certificates, PKI chains and TLS key exchange"
 requires-python = ">=3.10"
 dependencies = ["cryptography>=45,<52"]
-license = {text = "MIT"}
+license = "MIT"
 
 [project.scripts]
 eccscan = "eccscan:main"

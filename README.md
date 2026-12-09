@@ -101,7 +101,7 @@ Review candidate reports and target lists before scanning. Discovery never conne
 
 Only supported TLS URI schemes become candidates. Plaintext or unsupported schemes, malformed and dynamic URLs produce gaps. SSH/SCP syntax, variable resolution and application-specific runtime dependency discovery are not implemented. --emit-targets emits candidates only; inspect the JSON report separately for provenance and gaps. Discovery exit 2 indicates gaps or no candidates, even when a usable target list was emitted. No automatically chained scan is allowed.
 
-The github-copilot profile is a dated, offline seed list of concrete hosts from the official [Copilot allowlist](https://docs.github.com/en/copilot/reference/copilot-allowlist-reference), reviewed 2026-12-08. It is not a complete allowlist, traffic capture, connectivity test or statement of actual service use. Wildcards and tenant-specific endpoints are reported as unresolved, never expanded automatically. Add concrete hosts from approved IDE/proxy logs or administrator-provided inventories. TLS observations do not require SSO login but do not establish access to the application.
+The github-copilot profile is a dated, offline seed list of concrete hosts from the official [Copilot allowlist](https://docs.github.com/en/copilot/reference/copilot-allowlist-reference), reviewed 2026-12-09. It is not a complete allowlist, traffic capture, connectivity test or statement of actual service use. Wildcards and tenant-specific endpoints are reported as unresolved, never expanded automatically. Add concrete hosts from approved IDE/proxy logs or administrator-provided inventories. TLS observations do not require SSO login but do not establish access to the application.
 
 Java JKS/PKCS12 truststore parsing and authenticated proxies remain unsupported. Use an approved public PEM CA export for --ca-file.
 
@@ -210,3 +210,18 @@ algorithm identifiers may require a scanner update.
 
 This branch is a release candidate for review, not a final release or a
 production-capacity certification.
+
+### RC2 review changes
+
+JSON and HTML reports include UTC generation time, tool/runtime versions and the
+OpenSSL CLI version when TLS evidence was collected (best-effort local version
+query). Aggregation preserves each source's claimed metadata and SHA256 input
+digest; legacy reports have no source metadata. These are not authenticated
+timestamps or proof of execution. CSV remains an observation export.
+
+Explicit CA bundles and system-enumerated CA stores are distinguished; neither
+proves browser trust-program membership. P1 remains conditional. Static RSA
+cipher suites are identified from a conservative pre-TLS-1.3 allowlist; this
+does not imply that RSA or the cipher is secure. The Copilot GitHub.com seed
+includes seven documented WSS endpoints; WSS scans TLS only, not WebSocket
+application behavior. Wildcards are never expanded.

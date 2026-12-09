@@ -7,17 +7,26 @@ MAX_CONFIG_BYTES = 2 * 1024 * 1024
 URL = re.compile(r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*://[^\s<>\"'\x00-]+)")
 PROFILE = {
     'source': 'https://docs.github.com/en/copilot/reference/copilot-allowlist-reference',
-    'reviewed_on': '2026-12-08',
+    'reviewed_on': '2026-12-09',
     'hosts': (
         'github.com', 'github.githubassets.com', 'avatars.githubusercontent.com',
         'api.github.com', 'collector.github.com', 'copilot-telemetry.githubusercontent.com',
         'default.exp-tas.com', 'copilot-proxy.githubusercontent.com',
         'origin-tracker.githubusercontent.com', 'copilot-reports.github.com'
     ),
+    'websocket_hosts': (
+        'production-copilot-host-centralus.webpubsub.azure.com',
+        'production-copilot-host-centralus-02.webpubsub.azure.com',
+        'production-copilot-host-eastasia.webpubsub.azure.com',
+        'production-copilot-host-austriaeast.webpubsub.azure.com',
+        'production-copilot-host-westus.webpubsub.azure.com',
+        'production-copilot-host-westus3.webpubsub.azure.com',
+        'production-copilot-host.webpubsub.azure.com',
+    ),
     'unresolved_patterns': (
         '*.githubcopilot.com', '*.individual.githubcopilot.com',
         '*.business.githubcopilot.com', '*.enterprise.githubcopilot.com',
-        'copilot-proxy.SUBDOMAIN.ghe.com'
+        'copilot-proxy.SUBDOMAIN.ghe.com', 'copilot-reports-*.b01.azurefd.net', 'usagereports*.blob.core.windows.net'
     )
 }
 
@@ -116,6 +125,8 @@ def discover(paths=(), profiles=()):
                                    'unresolved_patterns': list(PROFILE['unresolved_patterns'])})
         for host in PROFILE['hosts']:
             add('https://'+host+':443', {'profile': name})
+        for host in PROFILE['websocket_hosts']:
+            add('wss://'+host+':443', {'profile':name})
         report['gaps'].append({'profile': name, 'reason': 'TENANT_WILDCARDS_AND_CLIENT_SPECIFIC_ENDPOINTS_REQUIRE_EXPLICIT_INPUT'})
     report['candidates'] = sorted(found.values(), key=lambda x: x['target'])
     return report

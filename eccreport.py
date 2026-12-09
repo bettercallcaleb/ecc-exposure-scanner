@@ -33,7 +33,7 @@ def fingerprints(records):
 
 
 def supported_exposure(certs, handshake, path):
-    from eccscan import group_info
+    from eccscan import group_info, static_rsa, peer_signature_ecc
     def flags(records, validated=False):
         result = []
         for record in records:
@@ -56,11 +56,10 @@ def supported_exposure(certs, handshake, path):
     if handshake.get('established') is True and handshake.get('protocol') and handshake.get('cipher'):
         group = handshake.get('key_exchange') or {}
         name = group.get('name')
-        inferred = group_info(name)['ecc'] if isinstance(name, str) else None
+        inferred = False if name=='RSA_STATIC' and static_rsa(handshake.get('protocol'),handshake.get('cipher')) else group_info(name)['ecc'] if isinstance(name,str) else None
         declared = group.get('ecc')
         values.append(inferred if declared is None or (type(declared) is bool and declared == inferred) else None)
-        peer = (handshake.get('peer_signature_type') or '').lower()
-        values.append(True if any(x in peer for x in ('ecdsa','ed25519','ed448')) else False if peer in {'rsa','rsa-pss','dsa'} else None)
+        values.append(peer_signature_ecc(handshake))
     else:
         values.append(None)
     if True in values:
@@ -85,6 +84,7 @@ def normalized(point, platform, row, handshake, certs):
     result = {key: scalar(row.get(key)) for key in ('namespace', 'resource', 'name', 'segment', 'host', 'port', 'identity', 'scheme', 'proxy', 'proxy_mode')}
     result.update(point=point, platform=platform, status=scalar(status) or 'UNKNOWN', exposure=exposure,
                   trust=scalar(path.get('status')) or 'UNKNOWN', trust_store_id=scalar(path.get('trust_store_id')),
+                  trust_source=scalar(path.get('trust_source')),
                   requested_version=scalar(handshake.get('requested_version')),
                   established=handshake.get('established') is True, protocol=scalar(handshake.get('protocol')), cipher=scalar(handshake.get('cipher')),
                   key_exchange=scalar((handshake.get('key_exchange') or {}).get('name')),
@@ -182,6 +182,9 @@ def ingest(point, data, digest, policy=None):
     source = {'offline_certificate_count': offline_count, 'offline_certificate_fingerprints': fingerprints(offline_records), 'point': point, 'sha256': digest, 'kind': kind, 'connections': len(rows), 'duplicate_inputs': duplicates,
               'observed': observed, 'classified': classified, 'status_counts': dict(statuses),
               'gap_count': len(gaps), 'gap_reasons': dict(Counter(str(g.get('reason') or g.get('error') or 'UNKNOWN') for g in gaps))}
+    from eccoutput import PROVENANCE_FIELDS
+    prov=data.get('provenance')
+    source['provenance']={k:scalar(prov.get(k)) for k in PROVENANCE_FIELDS} if isinstance(prov,dict) else None
     for field in ('control_plane_guard','probe_guard'):
         guard=data.get(field)
         if kind in {'openshift','kubernetes'} and isinstance(guard,dict):
@@ -238,7 +241,7 @@ def compare(before, after):
     left, left_unknown = index(before)
     right, right_unknown = index(after)
     result = []
-    changed_fields = ('status', 'exposure', 'trust', 'trust_store_id', 'established', 'protocol', 'cipher', 'key_exchange', 'peer_signature', 'presented_fingerprints', 'validated_fingerprints', 'ready', 'backend_weight', 'service')
+    changed_fields = ('status', 'exposure', 'trust', 'trust_store_id', 'established', 'protocol', 'cipher', 'key_exchange', 'peer_signature', 'presented_fingerprints', 'validated_fingerprints', 'ready', 'backend_weight', 'service', 'trust_source')
     for key in sorted(left.keys() | right.keys(), key=repr):
         a, b = left.get(key, []), right.get(key, [])
         if len(a) > 1 or len(b) > 1:
@@ -246,7 +249,7 @@ def compare(before, after):
         elif not a or not b:
             result.append({'status': 'NEW_OBSERVATION' if b else 'NOT_IN_CURRENT_REPORT', 'before': a, 'after': b})
         else:
-            changes = [k for k in changed_fields if a[0][k] != b[0][k]]
+            changes = [k for k in changed_fields if a[0].get(k) != b[0].get(k)]
             result.append({'status': 'CHANGED' if changes else 'UNCHANGED', 'fields': changes, 'before': a, 'after': b})
     for side, rows in (('before', left_unknown), ('after', right_unknown)):
         for row in rows:
@@ -297,7 +300,7 @@ def policy_html(report, esc):
     policy=report.get('risk_policy')
     if not policy:
         return ''
-    labels={'P1_CONDITIONAL':'P1 — Confirm deadline applicability','P2':'P2 — Plan replacement','P3':'P3 — Monitor / retain','P4':'P4 — No replacement triggered','UNASSESSED':'Insufficient evidence / no matching rule','SKIPPED':'Intentionally outside scope'}
+    labels={'P1_CONDITIONAL':'P1 — Confirm deadline applicability','P2':'P2 — Plan replacement','P3':'P3 — Monitor / retain','P4':'P4 — No replacement triggered','NO_ECC_RULE':'No ECC found in tested scope / no ECC rule triggered','UNASSESSED':'Insufficient evidence / no matching rule','SKIPPED':'Intentionally outside scope'}
     counts=Counter((r.get('policy_assessment') or {}).get('decision','UNASSESSED') for r in report['observations'])
     rules={r['id']:r for r in policy['rules']}
     out=['<section class="panel section"><h2>Decision list — preview policy</h2><p>Preview only, not an approved enterprise policy. P1 is conditional: the actual browser and client trust chain must be confirmed. No immediate fix is automatically inferred.</p><p class="note">'+esc(policy['version']+' | '+policy['as_of'])+'</p><div class="tablewrap"><table><thead><tr><th>Decision</th><th>Observations</th></tr></thead><tbody>']
@@ -312,13 +315,15 @@ def policy_html(report, esc):
         for match in a.get('matches',[]):
             rule=rules[match['rule_id']]
             msg=f"{match['algorithm']} ({match['use']}, {match['evidence']}) — {rule['priority']}: {rule['action']}"
+            if rule.get('basis_type')=='internal_assumption':
+                msg+=' (Internal precautionary assumption, not a confirmed algorithm break.)'
             if rule.get('deadline'):
-                msg+=' Deadline: '+rule['deadline']+'. '+rule['condition']
+                msg+=' Deadline: '+rule['deadline']+'. '+rule['condition']+' Scanner trust source: '+str(row.get('trust_source') or 'not recorded')+'. This is not a determination of browser root-program membership.'
             matches.append(msg)
         if a.get('unmapped_evidence'):
             matches.append('Additional algorithm or role evidence is not mapped; manual review required.')
         if not matches:
-            matches.append('No supported policy match; do not infer compliance.')
+            matches.append('No ECC rule triggered in the tested scope; other cryptographic risks are outside this assessment.' if a.get('decision')=='NO_ECC_RULE' else 'No supported policy match; do not infer compliance.')
         out.append('<tr><td>'+esc(str(row.get('name') or row.get('resource') or '')+' / '+str(row.get('point') or ''))+'</td><td>'+esc(str(row.get('host') or '')+':'+str(row.get('port') or ''))+'</td><td>'+esc(labels.get(a.get('decision'),'Unassessed'))+'</td><td>'+'<br>'.join(esc(x) for x in dict.fromkeys(matches))+'</td></tr>')
     out.append('</tbody></table></div></details><details><summary>Risk policy rules and source references</summary><pre>'+esc(json.dumps(policy,indent=2))+'</pre></details></section>')
     return ''.join(out)
@@ -356,7 +361,7 @@ def export_html(report):
         action('Collect more evidence',m['trust_unknown'],'Certificate trust could not be assessed for an established connection.','Obtain the correct trust evidence and reassess.','PKI owner'),
         action('Complete testing',pending,'An in-scope observation has no established TLS handshake.','Resolve connectivity or missing evidence; do not assume compliance.','Network / application owner'),
         action('Resolve classification',m['unknown'],'The algorithm evidence does not support a definitive classification.','Review the original evidence and retest if necessary.','Security engineering')]
-    cols = ('point', 'platform', 'namespace', 'name', 'segment', 'host', 'port', 'status', 'exposure', 'trust', 'key_exchange', 'ready', 'backend_weight', 'service','skip_reason')
+    cols = ('point', 'platform', 'namespace', 'name', 'segment', 'host', 'port', 'status', 'exposure', 'trust', 'trust_source', 'key_exchange', 'ready', 'backend_weight', 'service','skip_reason')
     body = ['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ECC exposure | Executive dashboard</title>',
             """<style>
 :root{color-scheme:light;--ink:#162338;--muted:#52647b;--line:#dbe3ed;--navy:#172d48;--blue:#3978be;--teal:#187c79;--amber:#b66b13;--gray:#a7b1bf}
@@ -390,7 +395,9 @@ def export_html(report):
     body.extend(['</tbody></table></div><p class="note">'+esc(f"{m['listed']} listed observation rows; {m['excluded']} intentional scope skips excluded only from executive denominators. {m['errors']} error rows; {m['planned']} other planned rows; {m['other_gap_events']} other gap events. No cross-point or cross-cluster deduplication. These figures do not measure enterprise-wide coverage.")+'</p>',
             '<p class="note">'+esc(f"{m['router_limitations']} established re-encrypt backend observations do not reproduce actual router trust policy. Original strict observation coverage remains {str(report['summary']['observation_coverage_percent'])+'%' if report['summary'].get('observation_coverage_percent') is not None else 'N/A'} of all listed rows.")+'</p></section>',
             '<details><summary>Technical evidence and coverage definitions</summary><h3>Original coverage</h3><pre>'+esc(json.dumps(report['summary'], indent=2))+'</pre>',
+            '<h3>Report generation metadata</h3><pre>'+esc(json.dumps(report.get('provenance'),indent=2))+'</pre>',
             '<h3>Source provenance and gaps</h3><pre>'+esc(json.dumps(sources, indent=2))+'</pre>',
+            '<h3>Baseline source provenance</h3><pre>'+esc(json.dumps(report.get('baseline_sources',[]),indent=2))+'</pre>',
             '<h3>Connection observations (all rows)</h3><div class="tablewrap"><table><thead><tr>'+''.join('<th>'+esc(k)+'</th>' for k in cols)+'</tr></thead><tbody>'])
     for row in rows:
         body.append('<tr>'+''.join('<td>'+esc(row.get(k) if row.get(k) is not None else '')+'</td>' for k in cols)+'</tr>')
@@ -419,13 +426,14 @@ def main(argv):
         policy = load(args.policy) if args.policy else None
         rows, sources = read_inputs(args.input, policy)
         report = {'schema_version': 1, 'mode': 'offline_aggregate', 'summary': summary(rows, sources), 'sources': sources, 'observations': rows}
+        report['provenance']=eccoutput.provenance(report)
         if policy is not None:
             report['risk_policy'] = policy
         if args.baseline:
             old, old_sources = read_inputs(args.baseline, policy)
             report['baseline_sources'] = old_sources
             report['comparison'] = compare(old, rows)
-    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         parser.exit(2, 'eccscan report: invalid or unreadable input report\n')
     if args.format == 'csv':
         return 0 if eccoutput.emit(args, export_csv(rows), 'csv') else 2

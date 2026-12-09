@@ -48,7 +48,7 @@ url = "ssh://git@github.test/repo"
         with patch('subprocess.run') as run:
             r=eccdiscover.discover(profiles=['github-copilot'])
         run.assert_not_called()
-        self.assertEqual(len(r['candidates']), 10)
+        self.assertEqual(len(r['candidates']), 17)
         self.assertTrue(all('*' not in x['target'] for x in r['candidates']))
         self.assertTrue(r['profiles'][0]['unresolved_patterns'])
         self.assertTrue(r['gaps'])
@@ -75,7 +75,7 @@ url = "ssh://git@github.test/repo"
             code=eccscan.main(['--stdout','--profile','github-copilot','--emit-targets'])
         probe.assert_not_called()
         self.assertEqual(code,2)
-        self.assertEqual(len(out.getvalue().splitlines()),10)
+        self.assertEqual(len(out.getvalue().splitlines()),17)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             eccscan.main(['--stdout','--profile','github-copilot','--target','https://example.test'])
 
