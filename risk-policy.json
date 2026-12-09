@@ -1,0 +1,194 @@
+{
+  "version": "0.2-preview",
+  "as_of": "2026-12-09",
+  "status": "PREVIEW_NOT_ENTERPRISE_APPROVED",
+  "rules": [
+    {
+      "id": "BROWSER-P256-CA",
+      "algorithms": [
+        "P-256"
+      ],
+      "uses": [
+        "ca_key"
+      ],
+      "priority": "P1",
+      "action": "Confirm Chrome/Edge/WebView2 applicability; replace affected chain before deadline.",
+      "basis": "Announced browser policy; conditional, not a confirmed vulnerability.",
+      "sources": [
+        "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
+        "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/"
+      ],
+      "deadline": "2027-03-15",
+      "condition": "Affected browser trust policy and actual client-selected certificate chain must be confirmed.",
+      "basis_type": "external_guidance"
+    },
+    {
+      "id": "P256-SERVER",
+      "algorithms": [
+        "P-256"
+      ],
+      "uses": [
+        "leaf_key",
+        "peer_signature"
+      ],
+      "priority": "P2",
+      "action": "Plan server certificate/key replacement in accordance with vendor recommendation.",
+      "basis": "Vendor recommendation for server keys, not the CA cutoff.",
+      "sources": [
+        "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
+        "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/"
+      ],
+      "deadline": null,
+      "condition": null,
+      "basis_type": "external_guidance"
+    },
+    {
+      "id": "P256-KEX",
+      "algorithms": [
+        "P-256"
+      ],
+      "uses": [
+        "key_exchange"
+      ],
+      "priority": "P2",
+      "action": "Assess migration to supported hybrid post-quantum key agreement.",
+      "basis": "Internal precautionary priority; no public finding names this algorithm or substantiates its priority.",
+      "sources": [],
+      "deadline": null,
+      "condition": null,
+      "basis_type": "internal_assumption",
+      "context_sources": [
+        "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
+        "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/"
+      ]
+    },
+    {
+      "id": "X25519-KEX",
+      "algorithms": [
+        "X25519"
+      ],
+      "uses": [
+        "key_exchange"
+      ],
+      "priority": "P2",
+      "action": "Assess enabling supported hybrid post-quantum key agreement.",
+      "basis": "Internal precautionary priority; no public finding names this algorithm or substantiates its priority.",
+      "sources": [],
+      "deadline": null,
+      "condition": null,
+      "basis_type": "internal_assumption",
+      "context_sources": [
+        "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
+        "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/"
+      ]
+    },
+    {
+      "id": "ED25519",
+      "algorithms": [
+        "Ed25519"
+      ],
+      "uses": [
+        "leaf_key",
+        "ca_key",
+        "peer_signature",
+        "certificate_signature"
+      ],
+      "priority": "P2",
+      "action": "Review authentication migration plan.",
+      "basis": "Internal precautionary priority; no public finding names this algorithm or substantiates its priority.",
+      "sources": [],
+      "deadline": null,
+      "condition": null,
+      "basis_type": "internal_assumption"
+    },
+    {
+      "id": "K1",
+      "algorithms": [
+        "secp256k1"
+      ],
+      "uses": [
+        "leaf_key",
+        "ca_key",
+        "key_exchange",
+        "peer_signature"
+      ],
+      "priority": "P2",
+      "action": "Review affected authentication or key exchange and migration options.",
+      "basis": "Internal precautionary priority; no public finding names this algorithm or substantiates its priority.",
+      "sources": [],
+      "deadline": null,
+      "condition": null,
+      "basis_type": "internal_assumption"
+    },
+    {
+      "id": "LARGER-ECC",
+      "algorithms": [
+        "P-384",
+        "P-521",
+        "X448",
+        "Ed448"
+      ],
+      "uses": [
+        "leaf_key",
+        "ca_key",
+        "key_exchange",
+        "peer_signature",
+        "certificate_signature"
+      ],
+      "priority": "P3",
+      "action": "Monitor and include in longer-term migration planning.",
+      "basis": "Internal precautionary priority; no public finding names this algorithm or substantiates its priority.",
+      "sources": [],
+      "deadline": null,
+      "condition": null,
+      "basis_type": "internal_assumption"
+    },
+    {
+      "id": "HYBRID",
+      "algorithms": [
+        "X25519MLKEM768"
+      ],
+      "uses": [
+        "key_exchange"
+      ],
+      "priority": "P3",
+      "action": "Retain the recommended hybrid key agreement; assess authentication separately.",
+      "basis": "Vendor recommendation; not a blanket safety finding.",
+      "sources": [
+        "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
+        "https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/"
+      ],
+      "deadline": null,
+      "condition": null,
+      "basis_type": "external_guidance"
+    },
+    {
+      "id": "PQC",
+      "algorithms": [
+        "ML-KEM-512",
+        "ML-KEM-768",
+        "ML-KEM-1024",
+        "ML-DSA-44",
+        "ML-DSA-65",
+        "ML-DSA-87",
+        "SLH-DSA"
+      ],
+      "uses": [
+        "key_exchange",
+        "leaf_key",
+        "ca_key",
+        "peer_signature",
+        "certificate_signature"
+      ],
+      "priority": "P4",
+      "action": "No replacement triggered by this preview rule; check implementation and policy separately.",
+      "basis": "Joint statement says disclosed findings do not affect NIST PQC standards.",
+      "sources": [
+        "https://openai.com/index/joint-statement-recent-advances-cryptography/"
+      ],
+      "deadline": null,
+      "condition": null,
+      "basis_type": "external_guidance"
+    }
+  ]
+}
