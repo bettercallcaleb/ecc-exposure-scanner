@@ -97,7 +97,7 @@ def normalized(point, platform, row, handshake, certs):
     return result
 
 
-def ingest(point, data, digest, policy=None):
+def ingest(point, data, digest, policy=None, readiness=False):
     if not isinstance(data, dict) or data.get('schema_version') != 1:
         raise ValueError('unsupported report schema')
     rows = []
@@ -110,6 +110,9 @@ def ingest(point, data, digest, policy=None):
         if policy is not None:
             from eccpolicy import assess
             normalized_row['policy_assessment'] = assess(normalized_row, handshake, certs, policy)
+        if readiness:
+            from eccreadiness import assess
+            normalized_row['migration_readiness'] = assess(normalized_row, handshake, certs)
         rows.append(normalized_row)
         if row.get('ecc_exposure') in EXPOSURES - {'UNKNOWN'} and normalized_row['exposure'] == 'UNKNOWN':
             gaps.append({'reason': 'UNSUPPORTED_EXPOSURE_CLAIM'})
@@ -165,7 +168,11 @@ def ingest(point, data, digest, policy=None):
                 row = {'host': host, 'port': port, 'identity': host, 'scheme': scheme, 'status': 'PLANNED'}
             except (ValueError, TypeError):
                 row = {'status': 'ERROR'}
-            rows.append(normalized(point, 'candidate', row, {}, []))
+            candidate_row = normalized(point, 'candidate', row, {}, [])
+            if readiness:
+                from eccreadiness import assess
+                candidate_row['migration_readiness'] = assess(candidate_row, {}, [])
+            rows.append(candidate_row)
         gaps.extend(objects(data.get('gaps', [])))
     elif 'certificates' in data and 'tls' in data:
         kind = 'legacy_or_certificate_only'
@@ -192,7 +199,7 @@ def ingest(point, data, digest, policy=None):
     return rows, source
 
 
-def read_inputs(specs, policy=None):
+def read_inputs(specs, policy=None, readiness=False):
     rows, sources = [], []
     labels = set()
     for spec in specs:
@@ -205,7 +212,7 @@ def read_inputs(specs, policy=None):
         if len(data) > MAX_REPORT_BYTES:
             raise ValueError('report exceeds size limit')
         parsed = json.loads(data)
-        observed, source = ingest(point, parsed, hashlib.sha256(data).hexdigest(), policy)
+        observed, source = ingest(point, parsed, hashlib.sha256(data).hexdigest(), policy, readiness)
         rows.extend(observed)
         sources.append(source)
     return rows, sources
@@ -241,7 +248,7 @@ def compare(before, after):
     left, left_unknown = index(before)
     right, right_unknown = index(after)
     result = []
-    changed_fields = ('status', 'exposure', 'trust', 'trust_store_id', 'established', 'protocol', 'cipher', 'key_exchange', 'peer_signature', 'presented_fingerprints', 'validated_fingerprints', 'ready', 'backend_weight', 'service', 'trust_source')
+    changed_fields = ('status', 'exposure', 'trust', 'trust_store_id', 'established', 'protocol', 'cipher', 'key_exchange', 'peer_signature', 'presented_fingerprints', 'validated_fingerprints', 'ready', 'backend_weight', 'service', 'trust_source', 'migration_readiness')
     for key in sorted(left.keys() | right.keys(), key=repr):
         a, b = left.get(key, []), right.get(key, [])
         if len(a) > 1 or len(b) > 1:
@@ -345,6 +352,7 @@ def export_html(report):
     esc = lambda value: html.escape(str(value), quote=True)
     rows, sources = report['observations'], report['sources']
     m = executive_metrics(rows, sources)
+    from eccreadiness import render as readiness_html
     def ratio(n,d):
         return f'{100*n/d:.1f}%' if d else 'N/A'
     def tile(label, value, description):
@@ -370,6 +378,7 @@ def export_html(report):
             '<header><div class="eyebrow">Management decision brief</div><h1>ECC Exposure | Executive Dashboard</h1><p>What needs attention, what needs planning, and what this scan does not prove.</p></header>',
             guard_notice(sources, esc),
             policy_html(report, esc),
+            readiness_html(report, esc),
             '<section class="panel decision"><h2>Do we need to fix anything now?</h2><p class="lead">Immediate remediation requirement: <strong>Not determined by this scan.</strong></p><p>ECC is a widely used encryption and authentication technology. Its presence is not itself a vulnerability. Whether replacement is required depends on your approved cryptography policy, specific security advisories and migration deadlines. Certificate trust exceptions require investigation, not automatic replacement.</p></section>',
             '<div class="tiles section">',
             tile('Investigate certificate trust',m['not_validated'],'The scanner could not confirm the certificate chain and expected server identity.'),
@@ -416,7 +425,10 @@ def main(argv):
     parser.add_argument('--baseline', action='append', default=[], metavar='POINT=FILE')
     parser.add_argument('--format', choices=['json', 'csv', 'html'], default='json')
     parser.add_argument('--policy', type=Path, help='explicit local preview risk policy (JSON or HTML report)')
+    parser.add_argument('--migration-readiness', action='store_true', help='include offline migration reference assessment')
     args = parser.parse_args(argv)
+    if args.migration_readiness and args.format == 'csv':
+        parser.error('migration readiness requires JSON or HTML')
     if args.policy and args.format == 'csv':
         parser.error('policy assessment requires JSON or HTML')
     if args.baseline and args.format == 'csv':
@@ -424,13 +436,16 @@ def main(argv):
     try:
         from eccpolicy import load
         policy = load(args.policy) if args.policy else None
-        rows, sources = read_inputs(args.input, policy)
+        rows, sources = read_inputs(args.input, policy, args.migration_readiness)
         report = {'schema_version': 1, 'mode': 'offline_aggregate', 'summary': summary(rows, sources), 'sources': sources, 'observations': rows}
         report['provenance']=eccoutput.provenance(report)
+        if args.migration_readiness:
+            from eccreadiness import summarize
+            report['migration_readiness'] = summarize(rows)
         if policy is not None:
             report['risk_policy'] = policy
         if args.baseline:
-            old, old_sources = read_inputs(args.baseline, policy)
+            old, old_sources = read_inputs(args.baseline, policy, args.migration_readiness)
             report['baseline_sources'] = old_sources
             report['comparison'] = compare(old, rows)
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):

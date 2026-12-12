@@ -225,3 +225,14 @@ cipher suites are identified from a conservative pre-TLS-1.3 allowlist; this
 does not imply that RSA or the cipher is secure. The Copilot GitHub.com seed
 includes seven documented WSS endpoints; WSS scans TLS only, not WebSocket
 application behavior. Wildcards are never expanded.
+
+### Cryptographic migration readiness (preview)
+
+Use existing inventory files to assess observed RSA leaf and CA key sizes separately from negotiated key establishment and certificate authentication:
+
+```sh
+eccscan report --input public=scan.json --migration-readiness --format html
+eccscan report --input public=current.json --baseline public=previous.json --migration-readiness
+```
+
+The reference RSA target is 3072 bits by the end of 2030 (Canadian Cyber Centre ITSP.40.111). The Government of Canada PQC roadmap (ITSM.40.001) identifies end-2031 and end-2035 migration milestones. These are reference guidance, not automatically applicable enterprise or bank requirements. The assessment is offline, opt-in, and reports observed evidence only; a classical handshake does not prove lack of PQC support. PQC key establishment does not establish PQC authentication. Unknown and untested observations are retained; enterprise readiness is not assessed. The current scanner does not provide sufficient PQC certificate authentication evidence for a positive readiness classification. RSA strength is not quantum resistance. Original inventory files remain the evidence source.

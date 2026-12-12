@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-VERSION = '0.6.0'
+VERSION = '0.7.0rc1'
 PROVENANCE_FIELDS = ('generated_at_utc','tool_version','python_version','cryptography_version','python_openssl_version','openssl_cli_version')
 
 def provenance(data):
